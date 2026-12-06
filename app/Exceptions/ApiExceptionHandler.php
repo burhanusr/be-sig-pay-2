@@ -1,0 +1,364 @@
+<?php
+
+namespace App\Exceptions;
+
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Throwable;
+
+/**
+ * Turns any exception thrown during an API request into one predictable
+ * JSON shape, so the frontend always receives the same structure:
+ *
+ *   {
+ *     "type": "ValidationException",   // short class name, handy for logs/UI
+ *     "status": 422,                    // HTTP status code
+ *     "message": "The provided data is invalid.",
+ *     "timestamp": "2026-09-22T10:30:00+00:00",
+ *     "requestId": "0192f5a0-7b1c-7a3e-9d44-2f8c5b7e1a10",
+ *     "validation_errors": [ ... ],     // optional, per-handler extras
+ *     "debug": { ... }                  // only outside production
+ *   }
+ */
+class ApiExceptionHandler
+{
+    /**
+     * Maps an exception type to the method that renders it.
+     *
+     * Matching is done with `instanceof` from top to bottom, and the first
+     * match wins.
+     *
+     * @var array<class-string, string>
+     */
+    public static array $handlers = [
+        BusinessException::class => 'handleBusinessException',
+        AuthenticationException::class => 'handleAuthenticationException',
+        AuthorizationException::class => 'handleAuthorizationException',
+        AccessDeniedHttpException::class => 'handleAuthorizationException',
+        ValidationException::class => 'handleValidationException',
+        ModelNotFoundException::class => 'handleNotFoundException',
+        NotFoundHttpException::class => 'handleNotFoundException',
+        MethodNotAllowedHttpException::class => 'handleMethodNotAllowedException',
+        QueryException::class => 'handleQueryException',
+        HttpExceptionInterface::class => 'handleHttpException',
+    ];
+
+    /**
+     * Database error codes we translate into friendly messages.
+     * MySQL: 1451 (FK), 1062 (Duplicate).
+     * PostgreSQL SQLSTATE: 23503 (FK), 23505 (Duplicate).
+     */
+    private const MYSQL_FOREIGN_KEY = 1451;
+
+    private const MYSQL_DUPLICATE = 1062;
+
+    private const PGSQL_FOREIGN_KEY = '23503';
+
+    private const PGSQL_DUPLICATE = '23505';
+
+    // ---------------------------------------------------------------------
+    // Entry point
+    // ---------------------------------------------------------------------
+
+    /**
+     * Find the right handler for this exception and render it.
+     */
+    public function render(Throwable $e, Request $request): JsonResponse
+    {
+        foreach (self::$handlers as $exceptionType => $handlerMethod) {
+            if ($e instanceof $exceptionType) {
+                return $this->{$handlerMethod}($e, $request);
+            }
+        }
+
+        return $this->handleGeneric($e, $request);
+    }
+
+    // ---------------------------------------------------------------------
+    // Handlers (one per kind of failure)
+    // ---------------------------------------------------------------------
+
+    public function handleBusinessException(BusinessException $e, Request $request): JsonResponse
+    {
+        $this->logException($e, 'Business rule violation', ['errorCode' => $e->errorCode], $e->status);
+
+        $extra = $e->errorCode !== null ? ['errorCode' => $e->errorCode] : [];
+
+        return $this->respond($e, $e->status, $e->getMessage(), $extra);
+    }
+
+    /**
+     * Not logged in, or the token is missing/expired.
+     */
+    public function handleAuthenticationException(AuthenticationException $e, Request $request): JsonResponse
+    {
+        $this->logException($e, 'Authentication failed');
+
+        return $this->respond(
+            $e,
+            Response::HTTP_UNAUTHORIZED,
+            'Authentication required. Please provide valid credentials.'
+        );
+    }
+
+    /**
+     * Logged in, but not allowed to do this.
+     */
+    public function handleAuthorizationException(
+        AuthorizationException|AccessDeniedHttpException $e,
+        Request $request
+    ): JsonResponse {
+        $this->logException($e, 'Authorization failed');
+
+        return $this->respond(
+            $e,
+            Response::HTTP_FORBIDDEN,
+            'You do not have permission to perform this action.'
+        );
+    }
+
+    /**
+     * Form/request validation failed. Flatten Laravel's grouped errors
+     * into a simple list of { field, message } so the frontend can loop once.
+     */
+    public function handleValidationException(ValidationException $e, Request $request): JsonResponse
+    {
+        $validationErrors = $this->flattenValidationErrors($e);
+
+        $this->logException($e, 'Validation failed', ['errors' => $validationErrors]);
+
+        return $this->respond(
+            $e,
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            $e->getMessage() ?: 'The provided data is invalid.',
+            ['validation_errors' => $validationErrors]
+        );
+    }
+
+    /**
+     * A model lookup missed, or the URL matched no route.
+     */
+    public function handleNotFoundException(
+        ModelNotFoundException|NotFoundHttpException $e,
+        Request $request
+    ): JsonResponse {
+        $this->logException($e, 'Resource not found');
+
+        $message = $e instanceof ModelNotFoundException
+            ? 'The requested resource was not found.'
+            : "The requested endpoint '{$request->getRequestUri()}' was not found.";
+
+        return $this->respond($e, Response::HTTP_NOT_FOUND, $message);
+    }
+
+    /**
+     * Right URL, wrong HTTP verb (e.g. POST to a GET-only route).
+     */
+    public function handleMethodNotAllowedException(MethodNotAllowedHttpException $e, Request $request): JsonResponse
+    {
+        $this->logException($e, 'Method not allowed');
+
+        return $this->respond(
+            $e,
+            Response::HTTP_METHOD_NOT_ALLOWED,
+            "The {$request->method()} method is not allowed for this endpoint.",
+            ['allowed_methods' => $e->getHeaders()['Allow'] ?? 'Unknown']
+        );
+    }
+
+    /**
+     * Any other HTTP-aware exception keeps its own status code.
+     */
+    public function handleHttpException(HttpExceptionInterface $e, Request $request): JsonResponse
+    {
+        $status = $e->getStatusCode();
+
+        $this->logException($e, 'HTTP exception occurred', [], $status);
+
+        return $this->respond(
+            $e,
+            $status,
+            $e->getMessage() !== '' ? $e->getMessage() : 'An HTTP error occurred.'
+        );
+    }
+
+    /**
+     * Database failure. Translate constraint violations into a 409,
+     * and treat everything else as a 500.
+     */
+    public function handleQueryException(QueryException $e, Request $request): JsonResponse
+    {
+        $sqlState = $e->errorInfo[0] ?? null;
+        $driverCode = $e->errorInfo[1] ?? null;
+
+        $isDuplicate = $driverCode === self::MYSQL_DUPLICATE || $sqlState === self::PGSQL_DUPLICATE;
+        $isForeignKey = $driverCode === self::MYSQL_FOREIGN_KEY || $sqlState === self::PGSQL_FOREIGN_KEY;
+
+        [$status, $message] = match (true) {
+            $isForeignKey => [
+                Response::HTTP_CONFLICT,
+                'Cannot delete or modify this resource because it is referenced by other records.',
+            ],
+            $isDuplicate => [
+                Response::HTTP_CONFLICT,
+                'A record with this information already exists.',
+            ],
+            default => [
+                Response::HTTP_INTERNAL_SERVER_ERROR,
+                'A database error occurred. Please try again later.',
+            ],
+        };
+
+        $this->logException($e, 'Database query failed', ['sql' => $e->getSql()], $status);
+
+        return $this->respond($e, $status, $message);
+    }
+
+    /**
+     * Catch-all for anything we didn't explicitly map: always a safe 500.
+     */
+    public function handleGeneric(Throwable $e, Request $request): JsonResponse
+    {
+        $this->logException($e, 'Unhandled exception', [], Response::HTTP_INTERNAL_SERVER_ERROR);
+
+        return $this->respond(
+            $e,
+            Response::HTTP_INTERNAL_SERVER_ERROR,
+            'An unexpected error occurred. Please try again later.'
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    /**
+     * Build the JSON envelope every handler returns.
+     *
+     * @param  array<string, mixed>  $extra  Handler-specific fields to merge in.
+     */
+    private function respond(Throwable $e, int $status, string $message, array $extra = []): JsonResponse
+    {
+        $requestId = $this->request()->header('X-Request-Id') ?? (string) Str::uuid();
+
+        $error = [
+            'type' => class_basename($e),
+            'status' => $status,
+            'message' => $message,
+            'timestamp' => now()->toISOString(),
+            'requestId' => $requestId,
+            ...$extra,
+        ];
+
+        if ($this->shouldExposeDebugInfo()) {
+            $error['debug'] = $this->buildDebugInfo($e);
+        }
+
+        return response()->json($error, $status, [
+            'X-Request-Id' => $requestId,
+        ]);
+    }
+
+    /**
+     * Turn Laravel's { field: [messages] } into a flat list of { field, message }.
+     *
+     * @return list<array{field: string, message: string}>
+     */
+    private function flattenValidationErrors(ValidationException $e): array
+    {
+        $flattened = [];
+
+        foreach ($e->errors() as $field => $messages) {
+            foreach ($messages as $message) {
+                $flattened[] = [
+                    'field' => $field,
+                    'message' => $message,
+                ];
+            }
+        }
+
+        return $flattened;
+    }
+
+    /**
+     * Developer-only details, shown outside production.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildDebugInfo(Throwable $e): array
+    {
+        return [
+            'exception' => get_class($e),
+            'message' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+            'trace' => explode("\n", $e->getTraceAsString()),
+        ];
+    }
+
+    /**
+     * Only expose stack traces and raw messages when we're not in production.
+     */
+    private function shouldExposeDebugInfo(): bool
+    {
+        return app()->environment('local', 'testing') || config('app.debug');
+    }
+
+    /**
+     * Write the exception to the log with useful request context.
+     *
+     * @param  array<string, mixed>  $context  Extra fields to attach to the log entry.
+     */
+    private function logException(Throwable $e, string $summary, array $context = [], ?int $status = null): void
+    {
+        $status ??= $this->resolveStatus($e);
+
+        $logContext = [
+            'exception' => get_class($e),
+            'message' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+            'status' => $status,
+            'url' => $this->request()->fullUrl(),
+            'method' => $this->request()->method(),
+            'ip' => $this->request()->ip(),
+            ...$context,
+        ];
+
+        $isServerError = $status >= Response::HTTP_INTERNAL_SERVER_ERROR;
+
+        $isServerError
+            ? Log::error($summary, $logContext)
+            : Log::warning($summary, $logContext);
+    }
+
+    /**
+     * Best guess at an HTTP status for logging purposes.
+     */
+    private function resolveStatus(Throwable $e): int
+    {
+        return $e instanceof HttpExceptionInterface
+            ? $e->getStatusCode()
+            : Response::HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    /**
+     * The current request, resolved from the container.
+     */
+    private function request(): Request
+    {
+        return request();
+    }
+}

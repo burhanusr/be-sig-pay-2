@@ -1,0 +1,51 @@
+<?php
+
+namespace $NAMESPACE$;
+
+use Nwidart\Modules\Support\ModuleServiceProvider;
+use Illuminate\Console\Scheduling\Schedule;
+
+class $CLASS$ extends ModuleServiceProvider
+{
+    /**
+     * The name of the module.
+     */
+    protected string $name = '$MODULE$';
+
+    /**
+     * The lowercase version of the module name.
+     */
+    protected string $nameLower = '$LOWER_NAME$';
+
+    /**
+     * Command classes to register.
+     *
+     * @var string[]
+     */
+    // protected array $commands = [];
+
+    /**
+     * Provider classes to register.
+     *
+     * @var string[]
+     */
+    protected array $providers = [$PROVIDERS$];
+
+    /**
+     * Health indicators to register with nwidart/laravel-actuator.
+     * Each one is registered as "module:$LOWER_NAME$:{key}".
+     *
+     * @var array<string, class-string|array{0: class-string, 1?: array<string, mixed>}>
+     */
+    // protected array $healthIndicators = [];
+
+    /**
+     * Define module schedules.
+     * 
+     * @param $schedule
+     */
+    // protected function configureSchedules(Schedule $schedule): void
+    // {
+    //     $schedule->command('inspire')->hourly();
+    // }
+}

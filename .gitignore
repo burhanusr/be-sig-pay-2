@@ -22,6 +22,7 @@
 /storage/pail
 /vendor
 _ide_helper.php
+/docs/tickets/
 Homestead.json
 Homestead.yaml
 Thumbs.db

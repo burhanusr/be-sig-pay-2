@@ -1,0 +1,34 @@
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { createInertiaApp } from '@inertiajs/react'
+import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers'
+
+const el = document.getElementById('app')
+// Inertia v3 reads the page data only from the <script data-page="app" type="application/json"> tag
+// that @inertia renders. Skip pages rendered without it, such as plain Blade pages loading this file.
+const hasPageData = document.querySelector('script[data-page="app"][type="application/json"]')
+
+if (el && hasPageData) {
+    createInertiaApp({
+        resolve: (name) => {
+            const appPages = import.meta.glob('./Pages/**/*.jsx')
+            const modulePages = import.meta.glob('/Modules/*/resources/js/Pages/**/*.jsx')
+
+            const parts = name.split('/')
+            const modulePage = `/Modules/${parts[0]}/resources/js/Pages/${parts.slice(1).join('/')}.jsx`
+
+            if (modulePages[modulePage]) {
+                return modulePages[modulePage]()
+            }
+
+            return resolvePageComponent(`./Pages/${name}.jsx`, appPages)
+        },
+        setup({ el, App, props }) {
+            // No JSX here: this file is app.js, and Vite parses JSX only in .jsx files.
+            createRoot(el).render(createElement(App, props))
+        },
+        progress: {
+            color: '#4B5563',
+        },
+    })
+}
