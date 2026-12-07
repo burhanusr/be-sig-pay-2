@@ -223,4 +223,46 @@ class CoreApiBootstrapTest extends TestCase
             $this->assertTrue(Str::isUuid((string) $headerRequestId));
         }
     }
+
+    public function test_debug_info_is_only_exposed_when_debug_is_enabled_in_local_or_testing_environments(): void
+    {
+        Route::get('/api/_test/debug-gating', function () {
+            throw new \RuntimeException('Sensitive internal failure');
+        });
+
+        // Default PHPUnit environment: testing + APP_DEBUG=false -> debug omitted
+        $this->getJson('/api/_test/debug-gating')
+            ->assertStatus(500)
+            ->assertJsonMissingPath('debug');
+
+        // local + debug=true -> debug included
+        app()->detectEnvironment(fn () => 'local');
+        config(['app.debug' => true]);
+        $this->getJson('/api/_test/debug-gating')
+            ->assertStatus(500)
+            ->assertJsonStructure(['debug' => ['exception', 'message', 'file', 'line', 'trace']]);
+
+        // testing + debug=true -> debug included
+        app()->detectEnvironment(fn () => 'testing');
+        config(['app.debug' => true]);
+        $this->getJson('/api/_test/debug-gating')
+            ->assertStatus(500)
+            ->assertJsonStructure(['debug' => ['exception', 'message', 'file', 'line', 'trace']]);
+
+        // testing + debug=false -> debug omitted
+        app()->detectEnvironment(fn () => 'testing');
+        config(['app.debug' => false]);
+        $this->getJson('/api/_test/debug-gating')
+            ->assertStatus(500)
+            ->assertJsonMissingPath('debug');
+
+        // staging & production + debug=true -> debug omitted (fail-closed)
+        foreach (['staging', 'production'] as $env) {
+            app()->detectEnvironment(fn () => $env);
+            config(['app.debug' => true]);
+            $this->getJson('/api/_test/debug-gating')
+                ->assertStatus(500)
+                ->assertJsonMissingPath('debug');
+        }
+    }
 }

@@ -327,11 +327,11 @@ class ApiExceptionHandler
     }
 
     /**
-     * Only expose stack traces and raw messages when we're not in production.
+     * Only expose stack traces and raw messages when debug is enabled in local or testing.
      */
     private function shouldExposeDebugInfo(): bool
     {
-        return app()->environment('local', 'testing') || config('app.debug');
+        return config('app.debug') && app()->environment('local', 'testing');
     }
 
     /**
