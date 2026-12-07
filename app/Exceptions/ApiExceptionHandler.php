@@ -100,7 +100,9 @@ class ApiExceptionHandler
     {
         $errorCode = $e->errorCode ?: 'BUSINESS_ERROR';
 
-        $this->logException($e, 'Business rule violation', ['errorCode' => $errorCode, ...$e->context], $e->status);
+        if ($e->status < Response::HTTP_INTERNAL_SERVER_ERROR) {
+            $this->logWarning($request, 'Business rule violation', $errorCode, $e->status, $e->context);
+        }
 
         return $this->respond($e, $e->status, $errorCode, $e->getMessage(), [], $e->headers);
     }
@@ -110,7 +112,7 @@ class ApiExceptionHandler
      */
     public function handleAuthenticationException(AuthenticationException $e, Request $request): JsonResponse
     {
-        $this->logException($e, 'Authentication failed');
+        $this->logWarning($request, 'Authentication failed', 'UNAUTHENTICATED', Response::HTTP_UNAUTHORIZED);
 
         return $this->respond(
             $e,
@@ -127,7 +129,7 @@ class ApiExceptionHandler
         AuthorizationException|AccessDeniedHttpException $e,
         Request $request
     ): JsonResponse {
-        $this->logException($e, 'Authorization failed');
+        $this->logWarning($request, 'Authorization failed', 'FORBIDDEN', Response::HTTP_FORBIDDEN);
 
         return $this->respond(
             $e,
@@ -145,8 +147,6 @@ class ApiExceptionHandler
     {
         $validationErrors = $this->flattenValidationErrors($e);
 
-        $this->logException($e, 'Validation failed', ['errors' => $validationErrors]);
-
         return $this->respond(
             $e,
             Response::HTTP_UNPROCESSABLE_ENTITY,
@@ -163,8 +163,6 @@ class ApiExceptionHandler
         ModelNotFoundException|NotFoundHttpException $e,
         Request $request
     ): JsonResponse {
-        $this->logException($e, 'Resource not found');
-
         $message = $e instanceof ModelNotFoundException
             ? 'The requested resource was not found.'
             : "The requested endpoint '{$request->getPathInfo()}' was not found.";
@@ -177,8 +175,6 @@ class ApiExceptionHandler
      */
     public function handleMethodNotAllowedException(MethodNotAllowedHttpException $e, Request $request): JsonResponse
     {
-        $this->logException($e, 'Method not allowed');
-
         return $this->respond(
             $e,
             Response::HTTP_METHOD_NOT_ALLOWED,
@@ -197,7 +193,9 @@ class ApiExceptionHandler
         $status = $e->getStatusCode();
         $errorCode = $status === Response::HTTP_TOO_MANY_REQUESTS ? 'TOO_MANY_REQUESTS' : 'HTTP_ERROR';
 
-        $this->logException($e, 'HTTP exception occurred', [], $status);
+        if ($status < Response::HTTP_INTERNAL_SERVER_ERROR) {
+            $this->logWarning($request, 'HTTP exception occurred', $errorCode, $status);
+        }
 
         $message = $status >= Response::HTTP_INTERNAL_SERVER_ERROR && !$this->shouldExposeDebugInfo()
             ? 'An unexpected error occurred. Please try again later.'
@@ -211,6 +209,26 @@ class ApiExceptionHandler
             [],
             $e->getHeaders()
         );
+    }
+
+    public function isConstraintViolation(QueryException $e): bool
+    {
+        $sqlState = $e->errorInfo[0] ?? null;
+        $driverCode = $e->errorInfo[1] ?? null;
+        $driverMessage = (string) ($e->errorInfo[2] ?? $e->getMessage());
+
+        $isSqliteConstraint = $sqlState === '23000' && (int) $driverCode === self::SQLITE_CONSTRAINT;
+
+        $isDuplicate = $e instanceof UniqueConstraintViolationException
+            || $driverCode === self::MYSQL_DUPLICATE
+            || $sqlState === self::PGSQL_DUPLICATE
+            || ($isSqliteConstraint && str_contains($driverMessage, 'UNIQUE constraint failed'));
+
+        $isForeignKey = in_array($driverCode, [self::MYSQL_FOREIGN_KEY_PARENT, self::MYSQL_FOREIGN_KEY_CHILD], true)
+            || $sqlState === self::PGSQL_FOREIGN_KEY
+            || ($isSqliteConstraint && str_contains($driverMessage, 'FOREIGN KEY constraint failed'));
+
+        return $isDuplicate || $isForeignKey;
     }
 
     /**
@@ -252,7 +270,9 @@ class ApiExceptionHandler
             ],
         };
 
-        $this->logException($e, 'Database query failed', ['sql' => $e->getSql()], $status);
+        if ($status < Response::HTTP_INTERNAL_SERVER_ERROR) {
+            $this->logWarning($request, 'Database constraint violation', $errorCode, $status);
+        }
 
         return $this->respond($e, $status, $errorCode, $message);
     }
@@ -262,8 +282,6 @@ class ApiExceptionHandler
      */
     public function handleGeneric(Throwable $e, Request $request): JsonResponse
     {
-        $this->logException($e, 'Unhandled exception', [], Response::HTTP_INTERNAL_SERVER_ERROR);
-
         return $this->respond(
             $e,
             Response::HTTP_INTERNAL_SERVER_ERROR,
@@ -357,41 +375,25 @@ class ApiExceptionHandler
     }
 
     /**
-     * Write the exception to the log with useful request context.
+     * Write a lightweight warning log for selected 4xx responses without
+     * stack traces, query strings, request bodies, or credentials.
      *
      * @param  array<string, mixed>  $context  Extra fields to attach to the log entry.
      */
-    private function logException(Throwable $e, string $summary, array $context = [], ?int $status = null): void
-    {
-        $status ??= $this->resolveStatus($e);
-
-        $logContext = [
-            'exception' => get_class($e),
-            'message' => $e->getMessage(),
-            'file' => $e->getFile(),
-            'line' => $e->getLine(),
+    private function logWarning(
+        Request $request,
+        string $summary,
+        string $errorCode,
+        int $status,
+        array $context = []
+    ): void {
+        Log::warning($summary, [
+            'errorCode' => $errorCode,
             'status' => $status,
-            'url' => $this->request()->fullUrl(),
-            'method' => $this->request()->method(),
-            'ip' => $this->request()->ip(),
+            'method' => $request->method(),
+            'path' => $request->getPathInfo(),
             ...$context,
-        ];
-
-        $isServerError = $status >= Response::HTTP_INTERNAL_SERVER_ERROR;
-
-        $isServerError
-            ? Log::error($summary, $logContext)
-            : Log::warning($summary, $logContext);
-    }
-
-    /**
-     * Best guess at an HTTP status for logging purposes.
-     */
-    private function resolveStatus(Throwable $e): int
-    {
-        return $e instanceof HttpExceptionInterface
-            ? $e->getStatusCode()
-            : Response::HTTP_INTERNAL_SERVER_ERROR;
+        ]);
     }
 
     /**

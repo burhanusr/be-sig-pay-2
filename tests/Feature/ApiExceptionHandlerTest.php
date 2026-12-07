@@ -3,13 +3,20 @@
 namespace Tests\Feature;
 
 use App\Exceptions\BusinessException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use PDOException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 class ApiExceptionHandlerTest extends TestCase
@@ -199,5 +206,185 @@ class ApiExceptionHandlerTest extends TestCase
 
         $this->assertStringNotContainsString('secret-value', $response->json('message'));
         $this->assertStringNotContainsString('foo=bar', $response->json('message'));
+    }
+
+    #[DataProvider('serverErrorProvider')]
+    public function test_5xx_exceptions_are_reported_once_at_error_level_without_double_logging(
+        string $uri,
+        int $expectedStatus,
+        callable $thrower
+    ): void {
+        Route::get($uri, $thrower);
+
+        Log::spy();
+
+        $this->getJson($uri)->assertStatus($expectedStatus);
+
+        Log::shouldHaveReceived('error')->once();
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /**
+     * @return array<string, array{string, int, callable}>
+     */
+    public static function serverErrorProvider(): array
+    {
+        return [
+            'business 502' => [
+                '/api/_test/log-500-business',
+                502,
+                fn () => throw new BusinessException('Upstream down', 502, 'UPSTREAM_DOWN'),
+            ],
+            'non-constraint query 500' => [
+                '/api/_test/log-500-query',
+                500,
+                function () {
+                    $pdo = new PDOException("Table 'db.missing' doesn't exist");
+                    $pdo->errorInfo = ['42S02', 1146, "Table 'db.missing' doesn't exist"];
+
+                    throw new QueryException('mysql', 'SELECT 1', [], $pdo);
+                },
+            ],
+            'http 503' => [
+                '/api/_test/log-500-http',
+                503,
+                fn () => abort(503, 'Service down'),
+            ],
+            'unexpected runtime 500' => [
+                '/api/_test/log-500-generic',
+                500,
+                fn () => throw new RuntimeException('Unexpected boom'),
+            ],
+        ];
+    }
+
+    public function test_noisy_4xx_exceptions_write_no_application_logs(): void
+    {
+        Route::post('/api/_test/log-422', function (Request $request) {
+            $request->validate(['name' => ['required', 'string']]);
+        });
+        Route::get('/api/_test/log-404-model', function () {
+            throw new ModelNotFoundException;
+        });
+        Route::get('/api/_test/log-405', function () {
+            return response()->json(['ok' => true]);
+        });
+
+        foreach ([
+            ['POST', '/api/_test/log-422', 422],
+            ['GET', '/api/_test/log-404-route', 404],
+            ['GET', '/api/_test/log-404-model', 404],
+            ['POST', '/api/_test/log-405', 405],
+        ] as [$method, $uri, $expectedStatus]) {
+            Log::spy();
+
+            $this->json($method, $uri)->assertStatus($expectedStatus);
+
+            Log::shouldNotHaveReceived('error');
+            Log::shouldNotHaveReceived('warning');
+        }
+    }
+
+    #[DataProvider('selected4xxProvider')]
+    public function test_selected_4xx_exceptions_log_lightweight_warning_without_trace_or_query_string(
+        string $method,
+        string $routePath,
+        string $requestUri,
+        int $expectedStatus,
+        string $expectedErrorCode,
+        array $expectedExtra,
+        callable $thrower
+    ): void {
+        Route::match([$method], $routePath, $thrower);
+
+        Log::spy();
+
+        $this->json($method, $requestUri, ['secretBody' => 'should-not-log'])
+            ->assertStatus($expectedStatus);
+
+        Log::shouldNotHaveReceived('error');
+        Log::shouldHaveReceived('warning')
+            ->once()
+            ->withArgs(function (string $message, array $context) use ($method, $expectedStatus, $expectedErrorCode, $routePath, $expectedExtra): bool {
+                $this->assertSame($expectedErrorCode, $context['errorCode'] ?? null);
+                $this->assertSame($expectedStatus, $context['status'] ?? null);
+                $this->assertSame($method, $context['method'] ?? null);
+                $this->assertSame($routePath, $context['path'] ?? null);
+                $this->assertArrayNotHasKey('trace', $context);
+                $this->assertArrayNotHasKey('exception', $context);
+                $this->assertArrayNotHasKey('url', $context);
+                $this->assertStringNotContainsString('secret', json_encode($context));
+                $this->assertStringNotContainsString('token=abc', json_encode($context));
+
+                foreach ($expectedExtra as $key => $value) {
+                    $this->assertSame($value, $context[$key] ?? null);
+                }
+
+                return true;
+            });
+    }
+
+    /**
+     * @return array<string, array{string, string, string, int, string, array<string, mixed>, callable}>
+     */
+    public static function selected4xxProvider(): array
+    {
+        return [
+            'business 422' => [
+                'POST',
+                '/api/_test/log-4xx-business',
+                '/api/_test/log-4xx-business?secret=top-secret',
+                422,
+                'INSUFFICIENT_BALANCE',
+                ['tenantCode' => 'TENANT_A'],
+                fn () => throw new BusinessException(
+                    'Insufficient balance',
+                    422,
+                    'INSUFFICIENT_BALANCE',
+                    ['tenantCode' => 'TENANT_A']
+                ),
+            ],
+            'unauthenticated 401' => [
+                'GET',
+                '/api/_test/log-401',
+                '/api/_test/log-401?token=abc',
+                401,
+                'UNAUTHENTICATED',
+                [],
+                fn () => throw new AuthenticationException,
+            ],
+            'forbidden 403' => [
+                'GET',
+                '/api/_test/log-403',
+                '/api/_test/log-403?token=abc',
+                403,
+                'FORBIDDEN',
+                [],
+                fn () => throw new AuthorizationException,
+            ],
+            'constraint 409' => [
+                'GET',
+                '/api/_test/log-409',
+                '/api/_test/log-409?token=abc',
+                409,
+                'DUPLICATE_RESOURCE',
+                [],
+                function () {
+                    $pdo = new PDOException('Duplicate entry');
+                    $pdo->errorInfo = ['23000', 1062, 'Duplicate entry'];
+
+                    throw new QueryException('mysql', 'INSERT INTO x VALUES (1)', [], $pdo);
+                },
+            ],
+            'throttle 429' => [
+                'GET',
+                '/api/_test/log-429',
+                '/api/_test/log-429?token=abc',
+                429,
+                'TOO_MANY_REQUESTS',
+                [],
+                fn () => throw new ThrottleRequestsException('Too Many Attempts.'),
+            ],
+        ];
     }
 }

@@ -1,11 +1,15 @@
 <?php
 
 use App\Exceptions\ApiExceptionHandler;
+use App\Exceptions\BusinessException;
 use App\Http\Middleware\AssignRequestId;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -20,6 +24,24 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->stopIgnoring(HttpException::class);
+
+        $exceptions->dontReportWhen(function (Throwable $e): bool {
+            if ($e instanceof BusinessException) {
+                return $e->status < 500;
+            }
+
+            if ($e instanceof HttpExceptionInterface) {
+                return $e->getStatusCode() < 500;
+            }
+
+            if ($e instanceof QueryException) {
+                return app(ApiExceptionHandler::class)->isConstraintViolation($e);
+            }
+
+            return false;
+        });
+
         $exceptions->render(function (Throwable $e, Request $request) {
             if ($request->is('api/*')) {
                 return app(ApiExceptionHandler::class)->render($e, $request);
