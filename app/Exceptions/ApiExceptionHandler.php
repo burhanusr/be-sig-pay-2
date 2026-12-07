@@ -8,8 +8,8 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -251,7 +251,7 @@ class ApiExceptionHandler
      */
     private function respond(Throwable $e, int $status, string $message, array $extra = []): JsonResponse
     {
-        $requestId = $this->request()->header('X-Request-Id') ?? (string) Str::uuid();
+        $requestId = Context::get('requestId') ?? $this->request()->header('X-Request-Id') ?? '';
 
         $error = [
             'type' => class_basename($e),

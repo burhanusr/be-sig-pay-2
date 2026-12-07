@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Exceptions\BusinessException;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class CoreApiBootstrapTest extends TestCase
@@ -60,5 +62,72 @@ class CoreApiBootstrapTest extends TestCase
                 'message' => 'Idempotency key conflict.',
                 'errorCode' => 'IDEMPOTENCY_CONFLICT',
             ]);
+    }
+
+    public function test_request_without_x_request_id_generates_uuid_and_sets_log_context(): void
+    {
+        $capturedContextRequestId = null;
+
+        Route::middleware('api')->get('/api/_test/context-check', function () use (&$capturedContextRequestId) {
+            $capturedContextRequestId = Context::get('requestId');
+
+            return response()->success(['ok' => true]);
+        });
+
+        $response = $this->getJson('/api/_test/context-check');
+
+        $response->assertOk();
+        $headerRequestId = $response->headers->get('X-Request-Id');
+
+        $this->assertNotNull($headerRequestId);
+        $this->assertTrue(Str::isUuid($headerRequestId));
+        $this->assertSame($headerRequestId, $capturedContextRequestId);
+    }
+
+    public function test_valid_x_request_id_header_is_preserved_across_success_and_error_responses(): void
+    {
+        $validId = 'client_req-123_ABC';
+
+        Route::middleware('api')->get('/api/_test/valid-id-success', fn () => response()->success(['ok' => true]));
+        Route::middleware('api')->get('/api/_test/valid-id-exception', function () {
+            throw new BusinessException('Conflict', 409, 'CONFLICT');
+        });
+
+        $successResponse = $this->withHeader('X-Request-Id', $validId)
+            ->getJson('/api/_test/valid-id-success');
+
+        $successResponse->assertOk()
+            ->assertHeader('X-Request-Id', $validId);
+
+        $errorResponse = $this->withHeader('X-Request-Id', $validId)
+            ->getJson('/api/_test/valid-id-exception');
+
+        $errorResponse->assertStatus(409)
+            ->assertHeader('X-Request-Id', $validId)
+            ->assertJsonPath('requestId', $validId);
+    }
+
+    public function test_invalid_x_request_id_headers_are_replaced_with_new_uuid(): void
+    {
+        Route::middleware('api')->get('/api/_test/invalid-id', fn () => response()->success(['ok' => true]));
+
+        $invalidValues = [
+            '',
+            str_repeat('a', 129),
+            "bad\nvalue",
+            'bad value with spaces',
+            'bad/value$chars',
+        ];
+
+        foreach ($invalidValues as $invalidValue) {
+            $response = $this->withHeader('X-Request-Id', $invalidValue)
+                ->getJson('/api/_test/invalid-id');
+
+            $response->assertOk();
+            $headerRequestId = $response->headers->get('X-Request-Id');
+
+            $this->assertNotSame($invalidValue, $headerRequestId);
+            $this->assertTrue(Str::isUuid((string) $headerRequestId));
+        }
     }
 }

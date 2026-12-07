@@ -7,9 +7,9 @@ use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\ServiceProvider;
-use Illuminate\Support\Str;
 
 /**
  * Registers response()->success() and
@@ -60,7 +60,7 @@ class ResponseMacroServiceProvider extends ServiceProvider
          * @param  int  $status
          */
         Response::macro('success', function (mixed $data = null, ?string $message = null, int $status = 200): JsonResponse {
-            $requestId = request()->header('X-Request-Id') ?? (string) Str::uuid();
+            $requestId = Context::get('requestId') ?? request()->header('X-Request-Id') ?? '';
 
             $payload = ['success' => true];
 
@@ -85,7 +85,7 @@ class ResponseMacroServiceProvider extends ServiceProvider
          * @param  array<string, mixed>  $errors
          */
         Response::macro('error', function (string $message, int $status = 400, array $errors = []): JsonResponse {
-            $requestId = request()->header('X-Request-Id') ?? (string) Str::uuid();
+            $requestId = Context::get('requestId') ?? request()->header('X-Request-Id') ?? '';
 
             $error = [
                 'type' => 'Error',
