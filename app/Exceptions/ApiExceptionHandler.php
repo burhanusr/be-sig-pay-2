@@ -6,6 +6,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
@@ -57,16 +58,21 @@ class ApiExceptionHandler
 
     /**
      * Database error codes we translate into friendly messages.
-     * MySQL: 1451 (FK), 1062 (Duplicate).
+     * MySQL: 1451/1452 (FK), 1062 (Duplicate).
      * PostgreSQL SQLSTATE: 23503 (FK), 23505 (Duplicate).
+     * SQLite: SQLSTATE 23000 / code 19 (distinguished by constraint message).
      */
-    private const MYSQL_FOREIGN_KEY = 1451;
+    private const MYSQL_FOREIGN_KEY_PARENT = 1451;
+
+    private const MYSQL_FOREIGN_KEY_CHILD = 1452;
 
     private const MYSQL_DUPLICATE = 1062;
 
     private const PGSQL_FOREIGN_KEY = '23503';
 
     private const PGSQL_DUPLICATE = '23505';
+
+    private const SQLITE_CONSTRAINT = 19;
 
     // ---------------------------------------------------------------------
     // Entry point
@@ -161,7 +167,7 @@ class ApiExceptionHandler
 
         $message = $e instanceof ModelNotFoundException
             ? 'The requested resource was not found.'
-            : "The requested endpoint '{$request->getRequestUri()}' was not found.";
+            : "The requested endpoint '{$request->getPathInfo()}' was not found.";
 
         return $this->respond($e, Response::HTTP_NOT_FOUND, 'NOT_FOUND', $message);
     }
@@ -178,7 +184,8 @@ class ApiExceptionHandler
             Response::HTTP_METHOD_NOT_ALLOWED,
             'METHOD_NOT_ALLOWED',
             "The {$request->method()} method is not allowed for this endpoint.",
-            ['allowedMethods' => $e->getHeaders()['Allow'] ?? 'Unknown']
+            ['allowedMethods' => $e->getHeaders()['Allow'] ?? 'Unknown'],
+            $e->getHeaders()
         );
     }
 
@@ -192,11 +199,17 @@ class ApiExceptionHandler
 
         $this->logException($e, 'HTTP exception occurred', [], $status);
 
+        $message = $status >= Response::HTTP_INTERNAL_SERVER_ERROR && !$this->shouldExposeDebugInfo()
+            ? 'An unexpected error occurred. Please try again later.'
+            : ($e->getMessage() !== '' ? $e->getMessage() : 'An HTTP error occurred.');
+
         return $this->respond(
             $e,
             $status,
             $errorCode,
-            $e->getMessage() !== '' ? $e->getMessage() : 'An HTTP error occurred.'
+            $message,
+            [],
+            $e->getHeaders()
         );
     }
 
@@ -208,9 +221,18 @@ class ApiExceptionHandler
     {
         $sqlState = $e->errorInfo[0] ?? null;
         $driverCode = $e->errorInfo[1] ?? null;
+        $driverMessage = (string) ($e->errorInfo[2] ?? $e->getMessage());
 
-        $isDuplicate = $driverCode === self::MYSQL_DUPLICATE || $sqlState === self::PGSQL_DUPLICATE;
-        $isForeignKey = $driverCode === self::MYSQL_FOREIGN_KEY || $sqlState === self::PGSQL_FOREIGN_KEY;
+        $isSqliteConstraint = $sqlState === '23000' && (int) $driverCode === self::SQLITE_CONSTRAINT;
+
+        $isDuplicate = $e instanceof UniqueConstraintViolationException
+            || $driverCode === self::MYSQL_DUPLICATE
+            || $sqlState === self::PGSQL_DUPLICATE
+            || ($isSqliteConstraint && str_contains($driverMessage, 'UNIQUE constraint failed'));
+
+        $isForeignKey = in_array($driverCode, [self::MYSQL_FOREIGN_KEY_PARENT, self::MYSQL_FOREIGN_KEY_CHILD], true)
+            || $sqlState === self::PGSQL_FOREIGN_KEY
+            || ($isSqliteConstraint && str_contains($driverMessage, 'FOREIGN KEY constraint failed'));
 
         [$status, $errorCode, $message] = match (true) {
             $isForeignKey => [
