@@ -23,12 +23,12 @@ use Throwable;
  * JSON shape, so the frontend always receives the same structure:
  *
  *   {
- *     "type": "ValidationException",   // short class name, handy for logs/UI
  *     "status": 422,                    // HTTP status code
+ *     "errorCode": "VALIDATION_ERROR",  // machine-readable SCREAMING_SNAKE_CASE code
  *     "message": "The provided data is invalid.",
  *     "timestamp": "2026-09-22T10:30:00+00:00",
  *     "requestId": "0192f5a0-7b1c-7a3e-9d44-2f8c5b7e1a10",
- *     "validation_errors": [ ... ],     // optional, per-handler extras
+ *     "validationErrors": [ ... ],      // optional, per-handler extras
  *     "debug": { ... }                  // only outside production
  *   }
  */
@@ -92,11 +92,11 @@ class ApiExceptionHandler
 
     public function handleBusinessException(BusinessException $e, Request $request): JsonResponse
     {
-        $this->logException($e, 'Business rule violation', ['errorCode' => $e->errorCode], $e->status);
+        $errorCode = $e->errorCode ?: 'BUSINESS_ERROR';
 
-        $extra = $e->errorCode !== null ? ['errorCode' => $e->errorCode] : [];
+        $this->logException($e, 'Business rule violation', ['errorCode' => $errorCode, ...$e->context], $e->status);
 
-        return $this->respond($e, $e->status, $e->getMessage(), $extra);
+        return $this->respond($e, $e->status, $errorCode, $e->getMessage(), [], $e->headers);
     }
 
     /**
@@ -109,6 +109,7 @@ class ApiExceptionHandler
         return $this->respond(
             $e,
             Response::HTTP_UNAUTHORIZED,
+            'UNAUTHENTICATED',
             'Authentication required. Please provide valid credentials.'
         );
     }
@@ -125,6 +126,7 @@ class ApiExceptionHandler
         return $this->respond(
             $e,
             Response::HTTP_FORBIDDEN,
+            'FORBIDDEN',
             'You do not have permission to perform this action.'
         );
     }
@@ -142,8 +144,9 @@ class ApiExceptionHandler
         return $this->respond(
             $e,
             Response::HTTP_UNPROCESSABLE_ENTITY,
+            'VALIDATION_ERROR',
             $e->getMessage() ?: 'The provided data is invalid.',
-            ['validation_errors' => $validationErrors]
+            ['validationErrors' => $validationErrors]
         );
     }
 
@@ -160,7 +163,7 @@ class ApiExceptionHandler
             ? 'The requested resource was not found.'
             : "The requested endpoint '{$request->getRequestUri()}' was not found.";
 
-        return $this->respond($e, Response::HTTP_NOT_FOUND, $message);
+        return $this->respond($e, Response::HTTP_NOT_FOUND, 'NOT_FOUND', $message);
     }
 
     /**
@@ -173,8 +176,9 @@ class ApiExceptionHandler
         return $this->respond(
             $e,
             Response::HTTP_METHOD_NOT_ALLOWED,
+            'METHOD_NOT_ALLOWED',
             "The {$request->method()} method is not allowed for this endpoint.",
-            ['allowed_methods' => $e->getHeaders()['Allow'] ?? 'Unknown']
+            ['allowedMethods' => $e->getHeaders()['Allow'] ?? 'Unknown']
         );
     }
 
@@ -184,12 +188,14 @@ class ApiExceptionHandler
     public function handleHttpException(HttpExceptionInterface $e, Request $request): JsonResponse
     {
         $status = $e->getStatusCode();
+        $errorCode = $status === Response::HTTP_TOO_MANY_REQUESTS ? 'TOO_MANY_REQUESTS' : 'HTTP_ERROR';
 
         $this->logException($e, 'HTTP exception occurred', [], $status);
 
         return $this->respond(
             $e,
             $status,
+            $errorCode,
             $e->getMessage() !== '' ? $e->getMessage() : 'An HTTP error occurred.'
         );
     }
@@ -206,24 +212,27 @@ class ApiExceptionHandler
         $isDuplicate = $driverCode === self::MYSQL_DUPLICATE || $sqlState === self::PGSQL_DUPLICATE;
         $isForeignKey = $driverCode === self::MYSQL_FOREIGN_KEY || $sqlState === self::PGSQL_FOREIGN_KEY;
 
-        [$status, $message] = match (true) {
+        [$status, $errorCode, $message] = match (true) {
             $isForeignKey => [
                 Response::HTTP_CONFLICT,
+                'RESOURCE_IN_USE',
                 'Cannot delete or modify this resource because it is referenced by other records.',
             ],
             $isDuplicate => [
                 Response::HTTP_CONFLICT,
+                'DUPLICATE_RESOURCE',
                 'A record with this information already exists.',
             ],
             default => [
                 Response::HTTP_INTERNAL_SERVER_ERROR,
+                'INTERNAL_SERVER_ERROR',
                 'A database error occurred. Please try again later.',
             ],
         };
 
         $this->logException($e, 'Database query failed', ['sql' => $e->getSql()], $status);
 
-        return $this->respond($e, $status, $message);
+        return $this->respond($e, $status, $errorCode, $message);
     }
 
     /**
@@ -236,6 +245,7 @@ class ApiExceptionHandler
         return $this->respond(
             $e,
             Response::HTTP_INTERNAL_SERVER_ERROR,
+            'INTERNAL_SERVER_ERROR',
             'An unexpected error occurred. Please try again later.'
         );
     }
@@ -248,14 +258,21 @@ class ApiExceptionHandler
      * Build the JSON envelope every handler returns.
      *
      * @param  array<string, mixed>  $extra  Handler-specific fields to merge in.
+     * @param  array<string, string>  $headers  Optional HTTP headers to include in the response.
      */
-    private function respond(Throwable $e, int $status, string $message, array $extra = []): JsonResponse
-    {
+    private function respond(
+        Throwable $e,
+        int $status,
+        string $errorCode,
+        string $message,
+        array $extra = [],
+        array $headers = [],
+    ): JsonResponse {
         $requestId = Context::get('requestId') ?? $this->request()->header('X-Request-Id') ?? '';
 
         $error = [
-            'type' => class_basename($e),
             'status' => $status,
+            'errorCode' => $errorCode,
             'message' => $message,
             'timestamp' => now()->toISOString(),
             'requestId' => $requestId,
@@ -267,6 +284,7 @@ class ApiExceptionHandler
         }
 
         return response()->json($error, $status, [
+            ...$headers,
             'X-Request-Id' => $requestId,
         ]);
     }

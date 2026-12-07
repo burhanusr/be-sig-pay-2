@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Exceptions\BusinessException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -30,20 +32,9 @@ class CoreApiBootstrapTest extends TestCase
             ]);
     }
 
-    public function test_response_error_macro_returns_standard_envelope(): void
+    public function test_response_error_macro_is_removed(): void
     {
-        Route::get('/api/_test/error', fn () => response()->error('Bad input', 400, ['field' => ['invalid']]));
-
-        $response = $this->getJson('/api/_test/error');
-
-        $response->assertStatus(400)
-            ->assertHeader('X-Request-Id')
-            ->assertJson([
-                'type' => 'Error',
-                'status' => 400,
-                'message' => 'Bad input',
-                'details' => ['field' => ['invalid']],
-            ]);
+        $this->assertFalse(Response::hasMacro('error'));
     }
 
     public function test_business_exception_is_rendered_by_api_exception_handler(): void
@@ -56,11 +47,113 @@ class CoreApiBootstrapTest extends TestCase
 
         $response->assertStatus(409)
             ->assertHeader('X-Request-Id')
+            ->assertJsonMissingPath('type')
             ->assertJson([
-                'type' => 'BusinessException',
                 'status' => 409,
-                'message' => 'Idempotency key conflict.',
                 'errorCode' => 'IDEMPOTENCY_CONFLICT',
+                'message' => 'Idempotency key conflict.',
+            ])
+            ->assertJsonStructure(['status', 'errorCode', 'message', 'timestamp', 'requestId']);
+    }
+
+    public function test_business_exception_supports_fallback_error_code_log_context_and_headers(): void
+    {
+        Route::get('/api/_test/business-exception-extras', function () {
+            throw new BusinessException(
+                message: 'Rate limit exceeded.',
+                status: 429,
+                context: ['internalSecret' => 'do-not-leak'],
+                headers: ['Retry-After' => '60'],
+            );
+        });
+
+        $response = $this->getJson('/api/_test/business-exception-extras');
+
+        $response->assertStatus(429)
+            ->assertHeader('Retry-After', '60')
+            ->assertJsonMissingPath('type')
+            ->assertJsonMissingPath('context')
+            ->assertJsonMissing(['internalSecret' => 'do-not-leak'])
+            ->assertJson([
+                'status' => 429,
+                'errorCode' => 'BUSINESS_ERROR',
+                'message' => 'Rate limit exceeded.',
+            ]);
+    }
+
+    public function test_validation_and_http_exceptions_use_unified_camel_case_envelope(): void
+    {
+        Route::post('/api/_test/validation', function (Request $request) {
+            $request->validate(['email' => ['required', 'email']]);
+        });
+
+        $this->postJson('/api/_test/validation', [])
+            ->assertStatus(422)
+            ->assertJsonMissingPath('type')
+            ->assertJsonMissingPath('validation_errors')
+            ->assertJson([
+                'status' => 422,
+                'errorCode' => 'VALIDATION_ERROR',
+                'validationErrors' => [
+                    ['field' => 'email'],
+                ],
+            ]);
+
+        $this->getJson('/api/_test/non-existent-route')
+            ->assertStatus(404)
+            ->assertJsonMissingPath('type')
+            ->assertJson([
+                'status' => 404,
+                'errorCode' => 'NOT_FOUND',
+            ]);
+
+        $this->deleteJson('/api/_test/validation')
+            ->assertStatus(405)
+            ->assertJsonMissingPath('type')
+            ->assertJsonMissingPath('allowed_methods')
+            ->assertJson([
+                'status' => 405,
+                'errorCode' => 'METHOD_NOT_ALLOWED',
+            ])
+            ->assertJsonStructure(['allowedMethods']);
+
+        Route::get('/api/_test/too-many', function () {
+            abort(429, 'Too many requests.');
+        });
+
+        $this->getJson('/api/_test/too-many')
+            ->assertStatus(429)
+            ->assertJsonMissingPath('type')
+            ->assertJson([
+                'status' => 429,
+                'errorCode' => 'TOO_MANY_REQUESTS',
+            ]);
+
+        Route::get('/api/_test/unhandled', function () {
+            throw new \RuntimeException('Boom');
+        });
+
+        $this->getJson('/api/_test/unhandled')
+            ->assertStatus(500)
+            ->assertJsonMissingPath('type')
+            ->assertJson([
+                'status' => 500,
+                'errorCode' => 'INTERNAL_SERVER_ERROR',
+            ]);
+    }
+
+    public function test_vendor_callback_unexpected_error_is_rendered_by_api_exception_handler(): void
+    {
+        Route::post('/api/v1/callbacks/vendors/mock-vendor', function () {
+            throw new \RuntimeException('Unexpected vendor payload failure');
+        });
+
+        $this->postJson('/api/v1/callbacks/vendors/mock-vendor', ['raw' => 'data'])
+            ->assertStatus(500)
+            ->assertJsonMissingPath('type')
+            ->assertJson([
+                'status' => 500,
+                'errorCode' => 'INTERNAL_SERVER_ERROR',
             ]);
     }
 

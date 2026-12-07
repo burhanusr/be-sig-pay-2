@@ -12,10 +12,9 @@ use Illuminate\Support\Facades\Response;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Registers response()->success() and
- * response()->error() macros used as the final step of the request flow:
+ * Registers the response()->success() macro used as the final step of the request flow:
  *
- *   Service ? Resource ? response()->success()
+ *   Service -> Resource -> response()->success()
  */
 class ResponseMacroServiceProvider extends ServiceProvider
 {
@@ -73,33 +72,6 @@ class ResponseMacroServiceProvider extends ServiceProvider
             }
 
             return Response::json($payload, $status, [
-                'X-Request-Id' => $requestId,
-            ]);
-        });
-
-        /**
-         * Standard error envelope — mirrors the shape from ApiExceptionHandler
-         * so the client always gets the same structure regardless of whether
-         * the error came from an exception or explicit controller code.
-         *
-         * @param  array<string, mixed>  $errors
-         */
-        Response::macro('error', function (string $message, int $status = 400, array $errors = []): JsonResponse {
-            $requestId = Context::get('requestId') ?? request()->header('X-Request-Id') ?? '';
-
-            $error = [
-                'type' => 'Error',
-                'status' => $status,
-                'message' => $message,
-                'timestamp' => now()->toISOString(),
-                'requestId' => $requestId,
-            ];
-
-            if ($errors !== []) {
-                $error['details'] = $errors;
-            }
-
-            return Response::json($error, $status, [
                 'X-Request-Id' => $requestId,
             ]);
         });

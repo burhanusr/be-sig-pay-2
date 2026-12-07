@@ -37,19 +37,20 @@ Mengikuti `Resource::collection($paginator)->response()->getData(true)` di dalam
 }
 ```
 
-### Error Response (`ApiExceptionHandler` / `response()->error(...)`)
+### Error Response (`ApiExceptionHandler`)
 ```json
 {
-  "type": "ValidationException",
   "status": 422,
+  "errorCode": "VALIDATION_ERROR",
   "message": "The given data was invalid.",
   "timestamp": "2026-12-06T12:00:00Z",
   "requestId": "9f1a...",
-  "validation_errors": [
+  "validationErrors": [
     { "field": "amount", "message": "The amount field must be at least 1000." }
   ]
 }
 ```
+Field opsional lain: `allowedMethods` (pada `405 Method Not Allowed`). `errorCode` menggunakan `SCREAMING_SNAKE_CASE` (`VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `DUPLICATE_RESOURCE`, `RESOURCE_IN_USE`, `TOO_MANY_REQUESTS`, `HTTP_ERROR`, `INTERNAL_SERVER_ERROR`, atau kode domain dari `BusinessException` dengan fallback `BUSINESS_ERROR`).
 
 ---
 

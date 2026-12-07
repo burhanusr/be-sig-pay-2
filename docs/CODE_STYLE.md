@@ -17,7 +17,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
   - **Outside (SIG Pay API Boundary):** Strict `camelCase` for incoming JSON bodies, URL query strings, and outgoing API Resource JSON envelopes. *(Exception: inbound `VendorCallback` endpoints preserve raw external vendor request/response formats.)*
   - **Inside (Database / Model):** Strict `snake_case` for database columns, Eloquent model attributes, and relationships.
 - **Contract & Identifiers:**
-  - Responses follow [API_CONTRACT.md](./API_CONTRACT.md) using `response()->success(...)`, `response()->error(...)`, and `ApiExceptionHandler`.
+  - Responses follow [API_CONTRACT.md](./API_CONTRACT.md) using `response()->success(...)`, `BusinessException`, and `ApiExceptionHandler`.
   - Primary keys are UUIDs (`HasUuids`).
   - Never call `env()` outside `config/*.php` so `php artisan config:cache` always works safely.
 
