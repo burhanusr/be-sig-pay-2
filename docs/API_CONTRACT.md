@@ -3,7 +3,7 @@
 Base prefix: `/api/v1`  
 Format: JSON (`Content-Type: application/json`, `Accept: application/json`), strict `camelCase` untuk seluruh endpoint SIG Pay *(kecuali callback masuk dari vendor eksternal)*. Seluruh `id` menggunakan UUID.
 
-Dokumen terkait: [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [Postman Collection](../sig-pay.postman_collection.json) *(diperbarui inkremental tiap modul selesai)*
+Dokumen terkait: [PRD.md](./PRD.md) · [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [Postman Collection](../sig-pay.postman_collection.json) *(diperbarui inkremental tiap modul selesai)*
 
 ---
 
@@ -65,6 +65,7 @@ Setiap request WAJIB menyertakan header berikut:
 - `X-Signature`: `hash_hmac('sha256', "{METHOD}\n{PATH}\n{TIMESTAMP}\n{SHA256(rawBody)}", $secretKey)`
   - Contoh `{PATH}`: `/api/v1/payments` (tanpa domain & tanpa query string).
   - Untuk `GET` tanpa body, `SHA256("")` = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- Error autentikasi lewat `ApiExceptionHandler` (ADR 0003): `401` (`MISSING_AUTH_HEADERS`, `INVALID_TIMESTAMP`, `TIMESTAMP_EXPIRED`, `INVALID_TENANT_CREDENTIALS`), dan `403` (`TENANT_INACTIVE`, hanya dicek setelah signature valid).
 
 ### 2.1 Create Payment (`POST /api/v1/payments`)
 - **Extra Header:** `X-Idempotency-Key` *(wajib, maks 128 karakter)*.
@@ -141,12 +142,12 @@ Membatalkan `Payment` yang masih berstatus `PENDING` (melakukan best-effort canc
 
 ## 3. Outbound Webhook Contract (SIG Pay -> Tenant)
 
-Dikirim oleh modul `Webhook` ke `tenant.webhook_url` saat status `Payment` berubah.
+Dikirim oleh modul `Webhook` ke `tenant.sandbox_webhook_url` atau `tenant.prod_webhook_url` (sesuai `Payment.environment`) saat status `Payment` berubah.
 
 **Headers:**
 - `X-Webhook-Event`: `payment.paid` | `payment.expired` | `payment.cancelled` | `payment.failed`
 - `X-Webhook-Timestamp`: Unix timestamp (detik)
-- `X-Webhook-Signature`: `hash_hmac('sha256', "{timestamp}.{rawJsonBody}", $tenantSecretKey)`
+- `X-Webhook-Signature`: `hash_hmac('sha256', "{timestamp}.{rawJsonBody}", $tenantEnvSecretKey)` *(memakai `sandbox_secret_key` untuk `sandbox` atau `prod_secret_key` untuk `production` melalui `TenantService`)*
 
 **Body:**
 ```json
@@ -175,7 +176,7 @@ Rate-limited (`throttle:60,1`), tanpa Bearer token, menggunakan capability `chec
 |---|---|---|
 | `GET` | `/api/v1/checkout/{checkoutToken}` | Detail tagihan (`tenantName`, `amount`, `status`, `expiresAt`, `redirectUrl`, `isSandbox`), `activeAttempt` saat ini, dan daftar `availablePaymentChannels` (dikelompokkan per `PaymentMethod`) yang aktif pada `VendorAccount` terpilih. |
 | `POST` | `/api/v1/checkout/{checkoutToken}/attempts` | Memilih atau mengganti `paymentChannel` (tanpa batas jumlah ganti selama `PENDING`). Payload: `{ "paymentChannel": "QRIS" }`. Melakukan best-effort cancel pada attempt lama lalu membuat `PaymentAttempt` baru. Untuk `CREDIT_CARD`, mengembalikan `instruction.type = "REDIRECT_URL"` atau `"FORM_POST"` (dilarang mengirim PAN/CVV). |
-| `POST` | `/api/v1/checkout/{checkoutToken}/simulate` | Khusus `environment = sandbox`. Payload: `{ "status": "PAID" \| "FAILED" }` untuk simulasi penyelesaian pembayaran di sandbox. |
+| `POST` | `/api/v1/checkout/{checkoutToken}/simulate` | Khusus `environment = sandbox` dengan vendor `simulator`. Payload: `{ "status": "PAID" \| "FAILED" }` untuk simulasi penyelesaian pembayaran di sandbox (ditolak `403 SIMULATE_NOT_ALLOWED` untuk `production` maupun vendor nyata seperti `e2pay_fiuu`). |
 
 ---
 
@@ -205,12 +206,12 @@ Seluruh endpoint `GET` koleksi mendukung query pagination standar (`page`, `perP
 
 | Modul | Method | Endpoint | Permission | Catatan |
 |---|---|---|---|---|
-| **Tenant** | `GET` | `/api/v1/admin/tenants` | `tenants.view` | Tanpa `secretKey`. |
-| **Tenant** | `POST` | `/api/v1/admin/tenants` | `tenants.manage` | Mengembalikan `sandboxSecretKey` & `prodSecretKey` **hanya sekali** saat dibuat. |
-| **Tenant** | `GET` | `/api/v1/admin/tenants/{id}` | `tenants.view` | Detail tenant tanpa `secretKey`. |
-| **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}` | `tenants.manage` | Update nama, default `VendorAccount`, `webhookUrl`, `defaultRedirectUrl`. |
+| **Tenant** | `GET` | `/api/v1/admin/tenants` | `tenants.view` | Filter `isActive`, `search` (`name`/`appId`), sort (`name`, `appId`, `createdAt`, `isActive`). Tanpa `secretKey`. |
+| **Tenant** | `POST` | `/api/v1/admin/tenants` | `tenants.manage` | Wajib `name` & `appId` (slug unik, immutable); vendor account & URL per env opsional. Mengembalikan `sandboxSecretKey` & `prodSecretKey` **hanya sekali** saat dibuat. |
+| **Tenant** | `GET` | `/api/v1/admin/tenants/{id}` | `tenants.view` | Detail tenant + eager-loaded `sandboxVendorAccount` & `prodVendorAccount`, tanpa `secretKey`. |
+| **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}` | `tenants.manage` | Partial update `name`, `sandboxVendorAccountId`, `prodVendorAccountId`, `sandboxWebhookUrl`, `prodWebhookUrl`, `sandboxDefaultRedirectUrl`, `prodDefaultRedirectUrl` (`appId` immutable; `isActive` eksklusif di `/{id}/status`). |
 | **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}/status` | `tenants.manage` | Payload `{ "isActive": true \| false }`. |
-| **Tenant** | `POST` | `/api/v1/admin/tenants/{id}/rotate-keys` | `tenants.manage` | Payload `{ "environment": "sandbox" \| "production" }`; mengembalikan pasangan key baru sekali saja. |
+| **Tenant** | `POST` | `/api/v1/admin/tenants/{id}/rotate-keys` | `tenants.manage` | Payload `{ "environment": "sandbox" \| "production" }`; immediate revocation atomik, mengembalikan `{ id, appId, environment, apiKey, secretKey, rotatedAt }` sekali saja. |
 | **Vendor** | `GET` | `/api/v1/admin/vendors` | `vendors.view` | Daftar master `Vendor` (`simulator`, `e2pay_fiuu`, dst.). |
 | **Vendor** | `GET` | `/api/v1/admin/vendors/{id}` | `vendors.view` | Detail `Vendor` beserta ringkasan akun & `VendorChannel`. |
 | **Vendor** | `PUT` | `/api/v1/admin/vendors/{id}/status` | `vendors.manage` | Global kill-switch `Vendor` (`{ "isActive": boolean }`). |
@@ -228,7 +229,7 @@ Seluruh endpoint `GET` koleksi mendukung query pagination standar (`page`, `perP
 | **Vendor** | `GET` | `/api/v1/admin/vendor-channels` | `vendors.view` | Daftar pemetaan `VendorChannel` (filter `vendorId`, `paymentChannelId`, `isActive`). |
 | **Vendor** | `PUT` | `/api/v1/admin/vendor-channels/{id}` | `vendors.manage` | Update `minAmount`, `maxAmount`, `defaultExpiryMinutes`, `supportsCancel`. |
 | **Vendor** | `PUT` | `/api/v1/admin/vendor-channels/{id}/status` | `vendors.manage` | Aktif/nonaktifkan `VendorChannel` per vendor (`{ "isActive": boolean }`). |
-| **Payment** | `GET` | `/api/v1/admin/payments` | `payments.view` | Filter: `tenantId`, `environment`, `status`, `anomalyFlag`. |
+| **Payment** | `GET` | `/api/v1/admin/payments` | `payments.view` | Filter: `tenantId`, `environment`, `status`, `anomalyFlag` (`DUPLICATE_PAYMENT` \| `LATE_PAYMENT`), `search` (`referenceId`/`externalOrderId`). |
 | **Payment** | `GET` | `/api/v1/admin/payments/{id}` | `payments.view` | Detail `Payment` beserta daftar `attempts` & ringkasan `webhookDeliveries`. |
 | **Payment** | `POST` | `/api/v1/admin/payments/demo` | `payments.create_demo` | Membuat payment uji coba di mode sandbox untuk testing checkout. |
 | **Payment** | `POST` | `/api/v1/admin/payments/{id}/sync` | `payments.reconcile` | Rekonsiliasi / cek status manual ke API vendor untuk attempt aktif. |

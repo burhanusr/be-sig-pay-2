@@ -39,6 +39,11 @@
       "key": "vendorChannelId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "webhookDeliveryId",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -1147,6 +1152,385 @@
                 "{{vendorChannelId}}",
                 "status"
               ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin - Tenants",
+      "item": [
+        {
+          "name": "List Tenants",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/tenants?page=1&perPage=15",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "tenants"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "perPage", "value": "15" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Tenant",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Merchant App\",\n  \"appId\": \"merchant-app\",\n  \"sandboxVendorAccountId\": null,\n  \"prodVendorAccountId\": null,\n  \"sandboxWebhookUrl\": \"https://sbx.example.com/webhook\",\n  \"prodWebhookUrl\": \"https://prod.example.com/webhook\",\n  \"sandboxDefaultRedirectUrl\": \"https://sbx.example.com/redirect\",\n  \"prodDefaultRedirectUrl\": \"https://prod.example.com/redirect\",\n  \"isActive\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/tenants",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "tenants"]
+            }
+          }
+        },
+        {
+          "name": "Get Tenant Detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "tenants", "{{tenantId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Tenant",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Merchant App Updated\",\n  \"sandboxWebhookUrl\": \"https://sbx.example.com/webhook-v2\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "tenants", "{{tenantId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Tenant Status",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "tenants", "{{tenantId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "Rotate Tenant Keys",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"environment\": \"sandbox\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}/rotate-keys",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "tenants", "{{tenantId}}", "rotate-keys"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "item": [
+        {
+          "name": "S2S - Create Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{tenantApiKey}}" },
+              { "key": "X-Timestamp", "value": "{{timestamp}}" },
+              { "key": "X-Signature", "value": "{{signature}}" },
+              { "key": "X-Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalOrderId\": \"INV-2026-0001\",\n  \"amount\": 150000,\n  \"currency\": \"IDR\",\n  \"description\": \"Lab Test Payment\",\n  \"customer\": {\n    \"name\": \"Budi Santoso\",\n    \"email\": \"budi@example.com\",\n    \"phone\": \"+6281234567890\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "payments"]
+            }
+          }
+        },
+        {
+          "name": "S2S - Show Payment",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{tenantApiKey}}" },
+              { "key": "X-Timestamp", "value": "{{timestamp}}" },
+              { "key": "X-Signature", "value": "{{signature}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/payments/{{referenceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "payments", "{{referenceId}}"]
+            }
+          }
+        },
+        {
+          "name": "S2S - Cancel Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{tenantApiKey}}" },
+              { "key": "X-Timestamp", "value": "{{timestamp}}" },
+              { "key": "X-Signature", "value": "{{signature}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/payments/{{referenceId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "payments", "{{referenceId}}", "cancel"]
+            }
+          }
+        },
+        {
+          "name": "Hosted Checkout - Show",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "checkout", "{{checkoutToken}}"]
+            }
+          }
+        },
+        {
+          "name": "Hosted Checkout - Select Channel",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentChannel\": \"QRIS\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/select-channel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "checkout", "{{checkoutToken}}", "select-channel"]
+            }
+          }
+        },
+        {
+          "name": "Hosted Checkout - Simulate",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"PAID\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/simulate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "checkout", "{{checkoutToken}}", "simulate"]
+            }
+          }
+        },
+        {
+          "name": "Inbound Vendor Callback",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/callbacks/vendors/{{vendorCode}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "callbacks", "vendors", "{{vendorCode}}"]
+            }
+          }
+        },
+        {
+          "name": "Inbound Vendor Return",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/callbacks/vendors/{{vendorCode}}/return",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "callbacks", "vendors", "{{vendorCode}}", "return"]
+            }
+          }
+        },
+        {
+          "name": "Admin - List Payments",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "payments"]
+            }
+          }
+        },
+        {
+          "name": "Admin - Show Payment",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/payments/{{paymentId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "payments", "{{paymentId}}"]
+            }
+          }
+        },
+        {
+          "name": "Admin - Demo Checkout",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantId\": \"{{tenantId}}\",\n  \"amount\": 100000\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/payments/demo-checkout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "payments", "demo-checkout"]
+            }
+          }
+        },
+        {
+          "name": "Admin - Sync Payment Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/payments/{{paymentId}}/sync-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "payments", "{{paymentId}}", "sync-status"]
+            }
+          }
+        },
+        {
+          "name": "Admin - List Vendor Callbacks",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/vendor-callbacks",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "vendor-callbacks"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin - Webhook Deliveries",
+      "item": [
+        {
+          "name": "Admin - List Webhook Deliveries",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/webhook-deliveries",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "webhook-deliveries"],
+              "query": [
+                { "key": "page", "value": "1", "disabled": true },
+                { "key": "perPage", "value": "15", "disabled": true },
+                { "key": "tenantId", "value": "", "disabled": true },
+                { "key": "paymentId", "value": "", "disabled": true },
+                { "key": "status", "value": "", "disabled": true },
+                { "key": "event", "value": "", "disabled": true },
+                { "key": "search", "value": "", "disabled": true },
+                { "key": "sortField", "value": "", "disabled": true },
+                { "key": "sortDirection", "value": "desc", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Admin - Retry Webhook Delivery",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/webhook-deliveries/{{webhookDeliveryId}}/retry",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "webhook-deliveries", "{{webhookDeliveryId}}", "retry"]
             }
           }
         }

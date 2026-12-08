@@ -3,6 +3,8 @@
 namespace Modules\Webhook\Providers;
 
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
+use Modules\Payment\Events\PaymentStatusChanged;
+use Modules\Webhook\Listeners\EnqueueWebhookOnPaymentStatusChanged;
 
 class EventServiceProvider extends ServiceProvider
 {
@@ -15,7 +17,11 @@ class EventServiceProvider extends ServiceProvider
      *
      * @var array<string, array<int, string>>
      */
-    protected $listen = [];
+    protected $listen = [
+        PaymentStatusChanged::class => [
+            EnqueueWebhookOnPaymentStatusChanged::class,
+        ],
+    ];
 
     /**
      * Keep Laravel's email verification listener from being registered once more for this module.

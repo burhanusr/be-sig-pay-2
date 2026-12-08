@@ -7,8 +7,11 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
 ## 1. Architecture & Guiding Principles
 
 - **Modular Monolith (`nwidart/laravel-modules`):** Domain code lives flat under `Modules/<ModuleName>/` (`Auth`, `Tenant`, `Vendor`, `Payment`, `Webhook`).
-- **Strict Layering:** Control flow is strictly unidirectional:
+- **Strict Layering & Module Folder Structure:** Control flow is strictly unidirectional:
   **`Route -> Form Request -> Controller -> Service -> Model -> API Resource`**
+  Every module under `Modules/<ModuleName>/app/` MUST use only the standard folders: `Http/{Controllers,Requests,Resources,Middleware}`, `Services`, `Models`, and `Enums` (plus `Events`, `Listeners`, `Jobs`, `Console` only when a module requires async/scheduled work).
+  - **No `DTOs/` folder:** Data passed between Controller, Middleware, and Service MUST use associative `$dto` / return arrays (`array<string, mixed>`), never separate `DTOs/` classes.
+  - **Strict `app/Data/` exception:** `app/Data/` is permitted **only** for polymorphic `interface` contract value objects with multiple real implementations (currently exclusively `VendorAdapterInterface` in `Modules/Vendor/app/Data/`). Do NOT create `app/Data/` or `app/DTOs/` in other modules without explicit architectural discussion and agreement first.
 - **Minimalist Senior Dev (Karpathy Guidelines & Ponytail):**
   - Write only the code that needs to exist—smallest complete change that fully solves the task. Zero speculative abstractions, zero unnecessary Repository/Mapper wrappers, no extra packages when native Laravel features suffice (e.g., Native `Gate` + `UserRole` enum for fixed RBAC roles).
   - Inject concrete Services directly across modules (`TenantService`, `VendorService`, etc.). Define an interface only when multiple real implementations exist (e.g., `VendorAdapterInterface` for `Simulator`, `E2PayFiuu`, `Midtrans`, `Xendit`).
@@ -82,7 +85,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
        ];
    }
    ```
-3. **Strict `camelCase` Keys:** Form Request rules MUST validate `camelCase` keys only (`externalOrderId`, `paymentChannel`, `sandboxVendorAccountId`, `webhookUrl`, `isActive`). Never include `snake_case` fallbacks.
+3. **Strict `camelCase` Keys:** Form Request rules MUST validate `camelCase` keys only (`externalOrderId`, `paymentChannel`, `sandboxVendorAccountId`, `sandboxWebhookUrl`, `isActive`). Never include `snake_case` fallbacks.
 
 ---
 
@@ -95,12 +98,15 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
    public function store(StoreTenantRequest $request): JsonResponse
    {
        $dto = [
-           'name'                   => $request->validated('name'),
+           'name' => $request->validated('name'),
+           'appId' => $request->validated('appId'),
            'sandboxVendorAccountId' => $request->validated('sandboxVendorAccountId'),
-           'prodVendorAccountId'    => $request->validated('prodVendorAccountId'),
-           'webhookUrl'             => $request->validated('webhookUrl'),
-           'defaultRedirectUrl'     => $request->validated('defaultRedirectUrl'),
-           'isActive'               => $request->validated('isActive', true),
+           'prodVendorAccountId' => $request->validated('prodVendorAccountId'),
+           'sandboxWebhookUrl' => $request->validated('sandboxWebhookUrl'),
+           'prodWebhookUrl' => $request->validated('prodWebhookUrl'),
+           'sandboxDefaultRedirectUrl' => $request->validated('sandboxDefaultRedirectUrl'),
+           'prodDefaultRedirectUrl' => $request->validated('prodDefaultRedirectUrl'),
+           'isActive' => $request->validated('isActive', true),
        ];
 
        $createdTenant = $this->tenantService->create($dto);
@@ -139,18 +145,21 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
 3. **Safe Conditional Relations:** Always guard optional relations and counts with `whenLoaded` / `whenCounted`:
    ```php
    return [
-       'id'                     => $this->id,
-       'name'                   => $this->name,
-       'appId'                  => $this->app_id,
-       'sandboxApiKey'          => $this->sandbox_api_key,
-       'prodApiKey'             => $this->prod_api_key,
-       'webhookUrl'             => $this->webhook_url,
-       'defaultRedirectUrl'     => $this->default_redirect_url,
-       'isActive'               => (bool) $this->is_active,
-       'paymentsCount'          => $this->whenCounted('payments', $this->payments_count),
-       'sandboxVendorAccount'   => $this->whenLoaded('sandboxVendorAccount', fn () => new VendorAccountResource($this->sandboxVendorAccount)),
-       'createdAt'              => $this->created_at?->toIso8601String(),
-       'updatedAt'              => $this->updated_at?->toIso8601String(),
+       'id' => $this->id,
+       'name' => $this->name,
+       'appId' => $this->app_id,
+       'sandboxApiKey' => $this->sandbox_api_key,
+       'prodApiKey' => $this->prod_api_key,
+       'sandboxWebhookUrl' => $this->sandbox_webhook_url,
+       'prodWebhookUrl' => $this->prod_webhook_url,
+       'sandboxDefaultRedirectUrl' => $this->sandbox_default_redirect_url,
+       'prodDefaultRedirectUrl' => $this->prod_default_redirect_url,
+       'isActive' => (bool) $this->is_active,
+       'paymentsCount' => $this->whenCounted('payments', $this->payments_count),
+       'sandboxVendorAccount' => $this->whenLoaded('sandboxVendorAccount', fn () => new VendorAccountResource($this->sandboxVendorAccount)),
+       'prodVendorAccount' => $this->whenLoaded('prodVendorAccount', fn () => new VendorAccountResource($this->prodVendorAccount)),
+       'createdAt' => $this->created_at?->toIso8601String(),
+       'updatedAt' => $this->updated_at?->toIso8601String(),
    ];
    ```
 4. **Secret Protection:** General `index()` / `show()` resources MUST NEVER expose decrypted `secret_key` or `vendor_credentials`. Return `secretKey` only in dedicated one-time creation or key-rotation responses (e.g., `TenantCreatedResource`).

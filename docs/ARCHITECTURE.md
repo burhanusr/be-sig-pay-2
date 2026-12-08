@@ -2,7 +2,7 @@
 
 `be-sig-pay-2` adalah pusat payment gateway internal PT Saraswanti Indo Genetech yang menghubungkan seluruh aplikasi internal (**Tenant**) ke berbagai penyedia payment gateway eksternal (**Vendor**: Simulator, E2Pay/Fiuu, dan siap untuk Midtrans/Xendit) melalui arsitektur **Modular Monolith** di Laravel 13 (`nwidart/laravel-modules`).
 
-Dokumen terkait: [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [API_CONTRACT.md](./API_CONTRACT.md) · [ADR 0001](./adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](./adr/0002-vendor-agnostic-methods-and-routing-seam.md)
+Dokumen terkait: [PRD.md](./PRD.md) · [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [API_CONTRACT.md](./API_CONTRACT.md) · [ADR 0001](./adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](./adr/0002-vendor-agnostic-methods-and-routing-seam.md) · [ADR 0003](./adr/0003-api-error-contract-and-exception-handling.md) · [ADR 0004](./adr/0004-api-route-namespaces-and-trust-boundaries.md)
 
 ---
 
@@ -30,7 +30,7 @@ flowchart LR
 | Modul | Tanggung Jawab Utama | Tabel Milik Modul |
 |---|---|---|
 | **`Auth`** | Autentikasi admin portal berbasis Laravel Sanctum, SVG CAPTCHA custom, rate limiting login, RBAC (`super_admin`, `operator`, `viewer`), serta kolom kesiapan SSO internal. | `users`, `personal_access_tokens` |
-| **`Tenant`** | Registrasi aplikasi internal SIG, pengelolaan pasangan API key & secret key (terpisah Sandbox & Production), konfigurasi `webhook_url` & `default_redirect_url`, serta pilihan `VendorAccount` default per environment. | `tenants` |
+| **`Tenant`** | Registrasi aplikasi internal SIG, pengelolaan pasangan API key & secret key (terpisah Sandbox & Production), middleware autentikasi S2S HMAC (`tenant.signature`), penandatanganan outbound webhook per environment, konfigurasi `sandbox_webhook_url`/`prod_webhook_url` & `sandbox_default_redirect_url`/`prod_default_redirect_url`, serta pilihan `VendorAccount` default per environment. | `tenants` |
 | **`Vendor`** | Pusat registry master `Vendor` (global kill-switch), pengelolaan `VendorAccount` (kredensial terenkripsi per Sandbox/Production), katalog 2-tier `PaymentMethod` → `PaymentChannel`, pemetaan `VendorChannel` (kode vendor, batas `min`/`max`, expiry, `supports_cancel`), serta implementasi `VendorAdapterInterface` (`SimulatorAdapter`, `E2PayFiuuAdapter`, dan siap untuk `Midtrans`, `Xendit`). | `vendors`, `vendor_accounts`, `payment_methods`, `payment_channels`, `vendor_channels` |
 | **`Payment`** | Inti alur pembayaran: pembuatan `Payment` (S2S + idempotency), sesi Hosted Checkout, eksekusi `PaymentAttempt` (Direct API & Hosted Checkout), ganti channel bayar (Best-Effort Cancel), pemilihan vendor via `VendorRoutingService`, pencatatan & pemrosesan `VendorCallback`, kedaluwarsa (`expires_at`), pembatalan oleh `Tenant`, dan rekonsiliasi status ke vendor. | `payments`, `payment_attempts`, `vendor_callbacks` |
 | **`Webhook`** | Mendengar event `PaymentStatusChanged`, menandatangani payload HMAC-SHA256, mengirim notifikasi keluar ke `Tenant` via Queue Worker dengan exponential backoff retry (5x) pada 1 record `WebhookDelivery`, dan menyediakan retry manual dari admin. | `webhook_deliveries` |
@@ -115,10 +115,12 @@ erDiagram
         text sandbox_secret_key "encrypted"
         string prod_api_key UK
         text prod_secret_key "encrypted"
-        uuid sandbox_vendor_account_id FK
-        uuid prod_vendor_account_id FK
-        string webhook_url
-        string default_redirect_url
+        uuid sandbox_vendor_account_id FK "nullable"
+        uuid prod_vendor_account_id FK "nullable"
+        string sandbox_webhook_url "nullable"
+        string prod_webhook_url "nullable"
+        string sandbox_default_redirect_url "nullable"
+        string prod_default_redirect_url "nullable"
         boolean is_active
     }
 
@@ -176,10 +178,10 @@ erDiagram
         string idempotency_key
         string idempotency_hash
         string checkout_token UK
-        decimal amount
+        bigint amount
         string currency
         string status "PENDING|PAID|EXPIRED|CANCELLED|FAILED|REFUNDED"
-        string anomaly_flag "nullable: DUPLICATE_PAYMENT"
+        string anomaly_flag "nullable: DUPLICATE_PAYMENT|LATE_PAYMENT"
         json customer_info
         json metadata "nullable: e.g. customerTier"
         string redirect_url
@@ -358,6 +360,7 @@ stateDiagram-v2
 - Transisi ulang ke status yang sama bersifat idempoten (no-op).
 - `EXPIRED`, `CANCELLED`, dan `FAILED` adalah terminal — tidak dapat berpindah ke `REFUNDED`.
 - Jika `Payment` sudah `PAID` lalu menerima konfirmasi `PAID` dari `PaymentAttempt` lain, status tetap `PAID` dan `anomaly_flag` diisi `DUPLICATE_PAYMENT`.
+- Jika `Payment` sudah terminal (`EXPIRED`/`CANCELLED`/`FAILED`) lalu menerima konfirmasi `PAID` yang telat masuk dari vendor, status terminal tetap dijaga, attempt terkait ditandai `PAID`, dan `anomaly_flag` diisi `LATE_PAYMENT` untuk tindak lanjut finance.
 
 ### `PaymentAttempt`
 

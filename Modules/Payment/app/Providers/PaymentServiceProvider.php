@@ -3,6 +3,8 @@
 namespace Modules\Payment\Providers;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Modules\Payment\Console\ExpireStalePaymentsCommand;
+use Modules\Payment\Console\ReconcilePendingAttemptsCommand;
 use Nwidart\Modules\Support\ModuleServiceProvider;
 
 class PaymentServiceProvider extends ModuleServiceProvider
@@ -22,7 +24,10 @@ class PaymentServiceProvider extends ModuleServiceProvider
      *
      * @var string[]
      */
-    // protected array $commands = [];
+    protected array $commands = [
+        ExpireStalePaymentsCommand::class,
+        ReconcilePendingAttemptsCommand::class,
+    ];
 
     /**
      * Provider classes to register.
@@ -44,11 +49,10 @@ class PaymentServiceProvider extends ModuleServiceProvider
 
     /**
      * Define module schedules.
-     *
-     * @param  $schedule
      */
-    // protected function configureSchedules(Schedule $schedule): void
-    // {
-    //     $schedule->command('inspire')->hourly();
-    // }
+    protected function configureSchedules(Schedule $schedule): void
+    {
+        $schedule->command('payments:expire-stale')->everyMinute();
+        $schedule->command('payments:reconcile-pending')->everyFiveMinutes();
+    }
 }
