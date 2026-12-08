@@ -2,7 +2,7 @@
 
 > **Status:** Ready for Implementation  
 > **Module:** `Vendor`  
-> **Related Docs:** [GLOSSARY.md](../GLOSSARY.md) · [ARCHITECTURE.md](../ARCHITECTURE.md) · [API_CONTRACT.md](../API_CONTRACT.md) · [ADR 0001](../adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](../adr/0002-vendor-agnostic-methods-and-routing-seam.md) · [ADR 0003](../adr/0003-api-error-contract-and-exception-handling.md)
+> **Related Docs:** [GLOSSARY.md](../GLOSSARY.md) · [ARCHITECTURE.md](../ARCHITECTURE.md) · [API_CONTRACT.md](../API_CONTRACT.md) · [ADR 0001](../adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](../adr/0002-vendor-agnostic-methods-and-routing-seam.md) · [ADR 0003](../adr/0003-api-error-contract-and-exception-handling.md) · [ADR 0004](../adr/0004-api-route-namespaces-and-trust-boundaries.md) · [ADR 0005](../adr/0005-server-managed-vendor-account-credentials.md)
 
 ## Problem Statement
 
@@ -12,7 +12,7 @@ SIG Pay connects internal PT Saraswanti Indo Genetech applications (**Tenant**) 
 
 Build the `Vendor` module as the single source of truth for:
 1. A seeded master **Vendor** registry with a global kill-switch per **Vendor**.
-2. Multi-account, environment-isolated **VendorAccount** management with encrypted credentials, per-vendor credential validation, safe partial updates, and secret-free read responses.
+2. Multi-account, environment-isolated **VendorAccount** registry seeded and maintained on the server (read-only in Admin Portal, zero secrets in HTTP or DB), where each account's unique `code` resolves its credentials and host overrides exclusively from server `.env` via `Modules/Vendor/config/config.php` ([ADR 0005](../adr/0005-server-managed-vendor-account-credentials.md)).
 3. A two-tier canonical payment catalog separating **PaymentMethod** (grouped payment types such as `VA`, `QRIS`, `EWALLET`) from **PaymentChannel** (specific channels such as `VA_BCA`, `EWALLET_OVO`, `QRIS`), mapped to each **Vendor** through **VendorChannel** with operational bounds (`minAmount`, `maxAmount`, `defaultExpiryMinutes`, `supportsCancel`).
 4. A clean, decoupled `VendorAdapterInterface` backed by `SimulatorAdapter` and `E2PayFiuuAdapter` (Fiuu Direct Server 1.4.0 only, zero PAN/CVV for `CREDIT_CARD`) so `Payment` and `Tenant` stay completely vendor-agnostic.
 
@@ -24,16 +24,12 @@ Build the `Vendor` module as the single source of truth for:
 3. As a `super_admin` with `vendors.manage`, I want to toggle a **Vendor**'s `isActive` status as an emergency global kill-switch, so that I can immediately stop new payments from routing to a degraded or compromised gateway.
 4. As an admin, I want **Vendor** master records to be managed as a seeded registry tied to real adapter implementations rather than created or deleted arbitrarily via API, so that invalid or adapter-less vendors can never exist in the database.
 
-### VendorAccount Management & Credential Hygiene
-5. As an admin with `vendors.view`, I want to list **VendorAccount** records with pagination, search, sorting, and filtering by `vendorId`, `environment`, and `isActive`, so that I can audit all configured Sandbox and Production merchant accounts.
-6. As an admin with `vendors.view`, I want to view the detail of a single **VendorAccount**, so that I can inspect its linked **Vendor**, environment, status, and which credential keys have been configured.
-7. As a `super_admin` with `vendors.manage`, I want to create multiple **VendorAccount** records under the same **Vendor** and `environment`, so that SIG can operate multiple merchant IDs (e.g., per business unit or routing rule) without mixing credentials.
-8. As a `super_admin` with `vendors.manage`, I want `VendorAccount` creation to strictly validate required credential keys according to the chosen **Vendor** (for example, `merchantId`, `verifyKey`, and `secretKey` with optional `paymentBaseUrl`, `apiBaseUrl`, and `extendedVcode` for `e2pay_fiuu`; optional `webhookSecret` for `simulator`), so that misconfigured merchant accounts are caught upfront.
-9. As a `super_admin` with `vendors.manage`, I want `VendorAccount` creation for the `simulator` **Vendor** to be restricted exclusively to `environment = sandbox` and rejected for `production`, so that a Production **Tenant** can never accidentally route real customer payments to the simulator.
-10. As a `super_admin` with `vendors.manage`, I want all **VendorAccount** credentials to be stored encrypted at rest and never returned in any `GET` list or detail response (exposing only `configuredCredentialKeys`), so that merchant secrets cannot leak through API responses or logs.
-11. As a `super_admin` with `vendors.manage`, I want to update a **VendorAccount**'s `name`, `credentials`, and `isActive` status while keeping `vendorId` and `environment` immutable after creation, so that historical **PaymentAttempt** records and **Tenant** references remain intact.
-12. As a `super_admin` with `vendors.manage`, I want credential updates on a **VendorAccount** to perform a partial merge—only overwriting keys explicitly sent in the request while preserving omitted secret keys—so that I can update one field without re-entering every secret.
-13. As a `super_admin` with `vendors.manage`, I want to toggle a **VendorAccount**'s `isActive` status directly even if a **Tenant** currently references it, so that I can immediately disable a compromised account as an emergency kill-switch.
+### VendorAccount Registry & Server-Managed Credentials ([ADR 0005](../adr/0005-server-managed-vendor-account-credentials.md))
+5. As an admin with `vendors.view`, I want to list **VendorAccount** records with pagination, search, sorting, and filtering by `vendorId`, `environment`, and `isActive`, so that I can audit all server-seeded Sandbox and Production merchant accounts.
+6. As an admin with `vendors.view`, I want to view the detail of a single **VendorAccount**, so that I can inspect its stable `code`, linked **Vendor**, and environment without ever seeing secret values.
+7. As an engineer/DevOps operator, I want SIG Pay to support multiple **VendorAccount** records under the same **Vendor** and `environment` by adding explicit `code` entries in `.env`, `Modules/Vendor/config/config.php`, and `VendorDatabaseSeeder`, so that SIG can operate multiple merchant IDs cleanly with zero vendor secrets in HTTP payloads or database tables.
+8. As a security-conscious system, I want `/api/v1/admin/vendor-accounts` to be strictly read-only (`GET` list and `GET` detail only—no `POST`, `PUT`, or `PUT .../status`), so that merchant secrets and endpoint URLs can never be submitted, modified, or hijacked from the browser.
+9. As the runtime adapter layer, I want calls (`charge`, `checkStatus`, `verifyAndParseCallback`) against a **VendorAccount** whose `.env` credentials are missing or incomplete to fail closed with `BusinessException` (`502`/`503`, `VENDOR_CREDENTIALS_NOT_CONFIGURED`) without leaking env variable names or values to clients.
 
 ### PaymentMethod, PaymentChannel, & VendorChannel Catalog
 14. As an admin with `vendors.view`, I want to list all canonical **PaymentMethod** groups ordered by `sortOrder` along with their **PaymentChannel** counts/items, so that I can review how payment options are grouped for Hosted Checkout.
@@ -58,7 +54,7 @@ Build the `Vendor` module as the single source of truth for:
 29. As a security-compliant payment gateway using `E2PayFiuuAdapter`, I want `CREDIT_CARD` charges to never accept, forward, log, or store card PAN/CVV and instead return a `FORM_POST` instruction (with `vendorReferenceId = null` until Fiuu issues a transaction ID) targeting Fiuu's Hosted Payment Page with channel `credit`, `PaymentExpirationTime`, optional `cancelurl`, and optional extended `vcode` currency hashing (seeded with `is_active = false` and `supports_cancel = false` on `e2pay_fiuu` by default), so that SIG Pay stays out of raw cardholder data scope.
 30. As the `Payment` module handling inbound Fiuu callbacks and browser return posts, I want `E2PayFiuuAdapter` to extract `vendorOrderId` prior to loading **VendorAccount**, verify both `domain === merchantId` and the two-step MD5 `skey` signature using the account's `secretKey`, map Fiuu status and error codes (including `error_code` `33` to `EXPIRED` and `36` to `CANCELLED`), return `CBTOKEN:MPSTATOK` on `nbcb=1` callbacks, and perform `treq=1` post-back acknowledgment to `returnipn` on the payment host for `nbcb=2` notifications and Return URL posts.
 31. As the `Payment` module reconciling or cancelling E2Pay attempts, I want `E2PayFiuuAdapter` to query Fiuu's API host via `q_by_tid` when `txID` is known or `q_by_oid` when only `vendorOrderId` is known (using `type=2` with plain-text fallback parsing, verifying `VrfKey`, and treating record-not-found `Q203`/`Q303`/`Q00005` as `PENDING`), perform best-effort non-throwing `VoidPendingCash` cancellation for OTC channels (`OTC_ALFAMART`, `OTC_INDOMARET`) and `VoidPendingNonCash` HMAC-SHA256 cancellation for Direct Server non-cash channels, and raise structured `BusinessException` errors (`502`/`503`) on HTTP/timeout/signature/PSQ failures during `charge()` or `checkStatus()` without exposing raw vendor internals to clients.
-32. As a developer or operator initializing SIG Pay, I want an idempotent `Vendor` database seeder that seeds the 2 **Vendor** records (`simulator`, `e2pay_fiuu`), 7 **PaymentMethod** groups, 20 **PaymentChannel** entries, all **VendorChannel** mappings, and 1 default `SIG Pay Simulator Default` **VendorAccount** (`sandbox`), without seeding hardcoded E2Pay credentials.
+32. As a developer or operator initializing SIG Pay, I want an idempotent `Vendor` database seeder that seeds the 2 **Vendor** records (`simulator`, `e2pay_fiuu`), 7 **PaymentMethod** groups, 20 **PaymentChannel** entries, all **VendorChannel** mappings, and the server-managed **VendorAccount** rows (`simulator_sandbox`, `e2pay_sandbox`, `e2pay_production`) idempotently by `code` without persisting any secrets in the database.
 
 ## Implementation Decisions
 
@@ -70,7 +66,7 @@ Build the `Vendor` module as the single source of truth for:
 ### Database Schema (5 Tables, UUID Primary Keys, SQLite/MySQL Parity)
 All enum-like fields use `string` columns paired with PHP backed enums (never MySQL-only `ENUM` columns):
 1. **`vendors`**: `id` (UUID PK), `code` (string, unique: `simulator`, `e2pay_fiuu`), `name` (string), `is_active` (boolean, indexed), timestamps.
-2. **`vendor_accounts`**: `id` (UUID PK), `vendor_id` (UUID FK -> `vendors.id`, restrict delete), `name` (string), `environment` (string, indexed: `sandbox` | `production`), `credentials` (text, `encrypted:array` cast), `is_active` (boolean, indexed), timestamps. Indexed on `(vendor_id, environment)` without a uniqueness constraint so multiple merchant accounts per vendor and environment are supported.
+2. **`vendor_accounts`**: `id` (UUID PK), `vendor_id` (UUID FK -> `vendors.id`, restrict delete), `code` (string, unique, e.g., `simulator_sandbox`, `e2pay_sandbox`, `e2pay_production`), `name` (string), `environment` (string, indexed: `sandbox` | `production`), `is_active` (boolean, indexed), timestamps. Indexed on `(vendor_id, environment)` without a uniqueness constraint so multiple merchant accounts per vendor and environment are supported. Zero credential columns live in this table ([ADR 0005](../adr/0005-server-managed-vendor-account-credentials.md)).
 3. **`payment_methods`**: `id` (UUID PK), `code` (string, unique: `VA`, `QRIS`, `EWALLET`, `OTC`, `CARD`, `IB`, `BNPL`), `name` (string), `sort_order` (unsigned integer, indexed), `is_active` (boolean, indexed), timestamps.
 4. **`payment_channels`**: `id` (UUID PK), `payment_method_id` (UUID FK -> `payment_methods.id`, restrict delete), `code` (string, unique), `name` (string), `sort_order` (unsigned integer, indexed), `is_active` (boolean, indexed), timestamps.
 5. **`vendor_channels`**: `id` (UUID PK), `vendor_id` (UUID FK -> `vendors.id`, restrict delete), `payment_channel_id` (UUID FK -> `payment_channels.id`, restrict delete), `vendor_channel_code` (string), `min_amount` (unsigned big integer, default `0`), `max_amount` (unsigned big integer, nullable), `default_expiry_minutes` (unsigned integer), `supports_cancel` (boolean, default `false`), `is_active` (boolean, indexed), timestamps. Unique composite constraint on `(vendor_id, payment_channel_id)`.
@@ -78,40 +74,29 @@ All enum-like fields use `string` columns paired with PHP backed enums (never My
 ### Domain Rules & Guardrails
 - **Five-Level Active Resolution**: For new payment creation and Hosted Checkout listing, a channel is available for a **VendorAccount** only when `vendor.is_active`, `vendor_account.is_active`, `payment_method.is_active`, `payment_channel.is_active`, and `vendor_channel.is_active` are all `true`, and (when an amount is supplied) `amount >= vendor_channel.min_amount` and (`max_amount` is null or `amount <= max_amount`).
 - **Existing-Attempt Resilience**: Deactivating any of the five `is_active` flags blocks only new channel listings and new charges. Callback extraction/verification, status reconciliation (`checkStatus`), and `cancel` for already-created **PaymentAttempt** records must still execute via the attempt's `VendorAccount`.
-- **Kill-Switch Semantics**: Toggling `isActive` to `false` on a **Vendor** or **VendorAccount** is always permitted immediately even while referenced by a **Tenant**; downstream runtime calls fail explicitly with `BusinessException` (e.g., `VENDOR_INACTIVE`, `VENDOR_ACCOUNT_INACTIVE`).
-- **Simulator Sandbox Guardrail**: Creating a **VendorAccount** whose **Vendor** has code `simulator` with `environment = production` is rejected (`422` validation or `BusinessException` `SIMULATOR_PRODUCTION_FORBIDDEN`).
-- **VendorAccount Immutability & Credentials**:
-  - `vendorId` and `environment` cannot be modified via `PUT`.
-  - Per-vendor credential validation on `POST`:
-    - `e2pay_fiuu`: requires `merchantId`, `verifyKey`, `secretKey` (non-empty strings); optional `paymentBaseUrl` (valid URL), `apiBaseUrl` (valid URL), and `extendedVcode` (boolean, defaults to `false`).
-    - `simulator`: optional `webhookSecret` (string).
-  - On `PUT`, incoming `credentials` are merged into the existing decrypted credential array so omitted keys remain intact; keys explicitly sent as `null` or empty string are rejected for required vendor keys.
-  - Read responses (`GET` list and detail) never expose raw or decrypted credential values; they expose `configuredCredentialKeys` (an array of configured key names).
+- **Kill-Switch Semantics**: Toggling `isActive` to `false` on a **Vendor** is always permitted immediately via Admin API; disabling a **VendorAccount** is performed server-side (DB/seeder). Downstream runtime calls fail explicitly with `BusinessException` (e.g., `VENDOR_INACTIVE`, `VENDOR_ACCOUNT_INACTIVE`).
+- **Server-Managed VendorAccount Credentials ([ADR 0005](../adr/0005-server-managed-vendor-account-credentials.md))**:
+  - `VendorAccount` records are seeded and maintained manually on the server; `/api/v1/admin/vendor-accounts` is strictly read-only (`GET` index and `GET` show only).
+  - Credentials and host overrides live exclusively in server `.env` variables mapped explicitly by `VendorAccount.code` inside `Modules/Vendor/config/config.php` (`config:cache`-safe, zero `env()` calls outside `config/*.php`):
+    - `e2pay_sandbox` / `e2pay_production` (and future multi-MID codes): `merchantId`, `verifyKey`, `secretKey`, optional `extendedVcode`, and optional `paymentBaseUrl` / `apiBaseUrl` overrides (Direct Server and Hosted Payment Page share one Merchant ID per account `code`).
+    - `simulator_sandbox`: optional `webhookSecret`.
+  - Runtime adapters fail closed (`BusinessException` `502`/`503`, `VENDOR_CREDENTIALS_NOT_CONFIGURED`) if required config values for `account.code` are missing or empty, without exposing env var names or values.
+  - Read responses (`GET` list and detail) never expose secret values or credential metadata; they expose `id`, `vendorId`, `code`, `name`, and `environment`.
 
 ### Admin API Contract (`/api/v1/admin/*`, `auth:sanctum` + `can:vendors.view` / `can:vendors.manage`)
 All collection endpoints support `page`, `perPage`, `search`, `sortField`, and `sortDirection` inside the standard paginated `response()->success(...)` envelope:
 - **Vendors** (seeded registry — no `POST`/`DELETE`):
   - `GET /api/v1/admin/vendors` (`vendors.view`)
   - `GET /api/v1/admin/vendors/{id}` (`vendors.view`)
-  - `PUT /api/v1/admin/vendors/{id}/status` (`vendors.manage`, payload `{ "isActive": boolean }`)
-- **Vendor Accounts**:
+- **Vendor Accounts** (server-seeded read-only registry per ADR 0005 — no `POST`/`PUT`/`DELETE`):
   - `GET /api/v1/admin/vendor-accounts` (`vendors.view`, filters: `vendorId`, `environment`, `isActive`)
-  - `POST /api/v1/admin/vendor-accounts` (`vendors.manage`)
   - `GET /api/v1/admin/vendor-accounts/{id}` (`vendors.view`)
-  - `PUT /api/v1/admin/vendor-accounts/{id}` (`vendors.manage`)
-  - `PUT /api/v1/admin/vendor-accounts/{id}/status` (`vendors.manage`, payload `{ "isActive": boolean }`)
 - **Payment Methods** (catalog — no `POST`/`DELETE`):
   - `GET /api/v1/admin/payment-methods` (`vendors.view`)
-  - `PUT /api/v1/admin/payment-methods/{id}` (`vendors.manage`, payload `{ "name", "sortOrder" }`)
-  - `PUT /api/v1/admin/payment-methods/{id}/status` (`vendors.manage`, payload `{ "isActive": boolean }`)
 - **Payment Channels** (catalog — no `POST`/`DELETE`):
   - `GET /api/v1/admin/payment-channels` (`vendors.view`, filters: `paymentMethodId`, `isActive`)
-  - `PUT /api/v1/admin/payment-channels/{id}` (`vendors.manage`, payload `{ "name", "sortOrder" }`)
-  - `PUT /api/v1/admin/payment-channels/{id}/status` (`vendors.manage`, payload `{ "isActive": boolean }`)
 - **Vendor Channels** (mapping — no `POST`/`DELETE`):
   - `GET /api/v1/admin/vendor-channels` (`vendors.view`, filters: `vendorId`, `paymentChannelId`, `isActive`)
-  - `PUT /api/v1/admin/vendor-channels/{id}` (`vendors.manage`, payload `{ "minAmount", "maxAmount", "defaultExpiryMinutes", "supportsCancel" }`)
-  - `PUT /api/v1/admin/vendor-channels/{id}/status` (`vendors.manage`, payload `{ "isActive": boolean }`)
 
 ### Cross-Module `VendorService` & `VendorAdapterInterface` Contracts
 - **`VendorService` public operations** (injected directly as a concrete service by `Tenant` and `Payment`):
@@ -160,7 +145,7 @@ All collection endpoints support `page`, `perPage`, `search`, `sortField`, and `
 - **VendorChannels**: Full mappings for `simulator` (all 20 active, `supports_cancel = true`) and `e2pay_fiuu` mapped to official Fiuu codes:
   - Direct Server channels (`supports_cancel = true` via `VoidPendingNonCash` / `VoidPendingCash`): `E2PAY_BCA_VA`, `E2PAY_MANDIRI_VA`, `E2PAY_BRI_VA`, `E2PAY_BNI_VA`, `E2PAY_PERMATA_VA`, `E2PAY_CIMB_VA`, `E2PAY_BSI_VA`, `E2PAY_CIMB_QRIS` (`min_amount = 10000`), `E2PAY_OVO`, `E2PAY_GOPAY` (`min_amount = 10000`), `E2PAY_DANA`, `E2PAY_SHOPEEPAY_JUMPAPP`, `E2PAY_LINKAJA_WCO`, `E2PAY_ALFAMART`, `E2PAY_INDOMARET`, `E2PAY_CIMBOCTOCLICKS_IB`, `E2PAY_DBANKPRO_IB`, `E2PAY_KREDIVO_FN`, and `E2PAY_INDODANA_FN`.
   - Hosted Payment Page channel: `CREDIT_CARD` mapped to `credit` (`min_amount = 10000`, `supports_cancel = false`, `is_active = false` by default).
-- **Default VendorAccount**: Seeds 1 default account (`SIG Pay Simulator Default`, `vendor = simulator`, `environment = sandbox`) idempotently; no hardcoded `e2pay_fiuu` credentials are seeded.
+- **Default VendorAccounts**: Seeds `simulator_sandbox` (`SIG Pay Simulator Default`, `simulator`, `sandbox`), `e2pay_sandbox` (`E2Pay / Fiuu Sandbox`, `e2pay_fiuu`, `sandbox`), and `e2pay_production` (`E2Pay / Fiuu Production`, `e2pay_fiuu`, `production`) idempotently by `code` without persisting any credentials in the database.
 
 ### Documentation & Contract Synchronization
 - Align existing project documentation (`ARCHITECTURE.md`, `API_CONTRACT.md`, `CODE_STYLE.md`, `ADR 0001`, `ADR 0002`, and Postman collection) so all downstream references use `paymentChannel` / `payment_channel_code`, `VendorChannel`, the master `vendors` table, and `simulator` instead of `mock_sandbox`.
@@ -171,14 +156,14 @@ All collection endpoints support `page`, `perPage`, `search`, `sortField`, and `
 - **Testing Seams**:
   1. **HTTP API Seam (Primary for Admin API & RBAC)**: Feature tests calling `/api/v1/admin/{vendors,vendor-accounts,payment-methods,payment-channels,vendor-channels}` with authenticated Sanctum users (`super_admin`, `operator`, `viewer`, and inactive users) to test the full middleware/validation/controller/service/resource/exception pipeline:
      - CRUD, pagination/filtering/sorting, and `403` enforcement for non-`super_admin` mutations.
-     - `VendorAccount` per-vendor credential validation, `simulator` production rejection, `vendorId`/`environment` immutability on `PUT`, partial credential merge preserving omitted secrets, and absence of raw secret values in `GET` responses (`configuredCredentialKeys` only).
+     - `VendorAccount` read-only list/detail filtering, pagination, sorting, simplified metadata (`id`, `vendorId`, `code`, `name`, `environment`), and `404`/`405` rejection of removed `POST`/`PUT`/`status` routes.
      - Kill-switch status toggles on `Vendor`, `VendorAccount`, `PaymentMethod`, `PaymentChannel`, and `VendorChannel`.
   2. **`VendorService` & `VendorAdapterInterface` + `Http::fake()` Seam (Primary for Cross-Module Resolution & Adapters)**:
      - Direct tests against `VendorService` with real seeded DB rows verifying 5-level `is_active` filtering, amount `min_amount`/`max_amount` enforcement, `findActiveAccount` environment/status guards, and adapter resolution.
      - Direct tests against `SimulatorAdapter` covering all channel instruction types, cancellation, status check, and fail-closed `X-Simulator-Signature` verification (valid signature, wrong signature, missing `webhookSecret`).
      - Direct tests against `E2PayFiuuAdapter` using Laravel's `Http::fake()` as the sole external boundary covering dual-host routing (`paymentBaseUrl` vs `apiBaseUrl` defaults and per-account overrides), Direct Server 1.4.0 charges (VA, QRIS, E-Wallet `FORM_POST`, OTC, HTTP `200` vendor error rejection, and `422 CUSTOMER_PHONE_REQUIRED` guard), `CREDIT_CARD` hosted `FORM_POST` (`channel = credit`, `vendorReferenceId = null`, `PaymentExpirationTime`, `cancelUrl`, standard vs `extendedVcode` MD5, zero PAN/CVV), `checkStatus` (`q_by_tid` vs `q_by_oid` fallback, JSON `type=2` and plain-text `type=0` parsing, `VrfKey` validation, and `Q203`/`Q303`/`Q00005` -> `PENDING`), best-effort non-throwing `cancel` (`VoidPendingCash` for OTC, `VoidPendingNonCash` HMAC-SHA256 for Direct Server non-cash, unsupported Hosted `CREDIT_CARD`, and transport failures), two-step callback extraction + `domain` & `skey` verification + `error_code` `33`/`36` mapping + `nbcb`-specific ACK (`CBTOKEN:MPSTATOK` on `nbcb=1`) + `acknowledgeCallback` `treq=1` post-back on `nbcb=2` and Return URL posts, and HTTP 5xx/timeout/invalid-response mapping to `BusinessException` (`502`/`503`).
      - Verification that callback verification, `checkStatus`, and `cancel` still succeed for an existing `VendorAccount` even when the `Vendor`, `VendorAccount`, `PaymentMethod`, `PaymentChannel`, or `VendorChannel` is deactivated.
-  3. **Seeder Seam**: Calling the `Vendor` database seeder twice consecutively to verify idempotency and exact seeded counts (`2` vendors, `7` payment methods, `20` payment channels, `40` vendor channels, `1` default simulator account).
+  3. **Seeder Seam**: Calling the `Vendor` database seeder twice consecutively to verify idempotency and exact seeded counts (`2` vendors, `7` payment methods, `20` payment channels, `40` vendor channels, `3` default server-managed vendor accounts by `code`).
 - **Prior Art**: Follows the existing feature-test conventions established in `Modules/Auth` (`RefreshDatabase`, SQLite `:memory:`, Sanctum token authentication, `BusinessException` `errorCode` assertions, and repeated-run seeder idempotency tests) and root exception handler tests (`ApiExceptionHandler` envelope parity).
 
 ## Out of Scope

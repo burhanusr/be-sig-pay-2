@@ -52,20 +52,27 @@ class VendorSeederTest extends TestCase
         $this->seed(VendorDatabaseSeeder::class);
         $this->seed(VendorDatabaseSeeder::class);
 
-        $this->assertSame(1, VendorAccount::count());
+        $this->assertSame(3, VendorAccount::count());
 
-        $defaultAccount = VendorAccount::with('vendor')->first();
+        $defaultAccount = VendorAccount::with('vendor')->where('code', 'simulator_sandbox')->first();
 
         $this->assertNotNull($defaultAccount);
         $this->assertTrue(Str::isUuid($defaultAccount->id));
         $this->assertSame('SIG Pay Simulator Default', $defaultAccount->name);
         $this->assertSame(VendorCode::SIMULATOR, $defaultAccount->vendor->code);
         $this->assertSame(VendorEnvironment::SANDBOX, $defaultAccount->environment);
-        $this->assertTrue($defaultAccount->is_active);
-        $this->assertIsArray($defaultAccount->credentials);
 
-        $e2payVendor = Vendor::where('code', VendorCode::E2PAY_FIUU->value)->firstOrFail();
-        $this->assertSame(0, VendorAccount::where('vendor_id', $e2payVendor->id)->count());
+        $e2paySandbox = VendorAccount::with('vendor')->where('code', 'e2pay_sandbox')->first();
+        $this->assertNotNull($e2paySandbox);
+        $this->assertSame('E2Pay / Fiuu Sandbox', $e2paySandbox->name);
+        $this->assertSame(VendorCode::E2PAY_FIUU, $e2paySandbox->vendor->code);
+        $this->assertSame(VendorEnvironment::SANDBOX, $e2paySandbox->environment);
+
+        $e2payProduction = VendorAccount::with('vendor')->where('code', 'e2pay_production')->first();
+        $this->assertNotNull($e2payProduction);
+        $this->assertSame('E2Pay / Fiuu Production', $e2payProduction->name);
+        $this->assertSame(VendorCode::E2PAY_FIUU, $e2payProduction->vendor->code);
+        $this->assertSame(VendorEnvironment::PRODUCTION, $e2payProduction->environment);
     }
 
     public function test_vendor_seeder_idempotently_seeds_all_canonical_payment_methods_and_channels(): void

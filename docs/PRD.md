@@ -8,7 +8,7 @@
 
 ## 1. Product Vision & Objectives
 
-SIG Pay (`be-sig-pay-2`) is the centralized internal payment gateway hub for **PT Saraswanti Indo Genetech**. It decouples internal SIG applications (**Tenant**) from external payment gateways (**Vendor**) so every internal product integrates once—using one S2S API, one Hosted Checkout flow, and one outbound webhook contract—while SIG operations can manage merchant credentials, toggle channels, switch gateways, and monitor payments from a single Admin Portal.
+SIG Pay (`be-sig-pay-2`) is the centralized internal payment gateway hub for **PT Saraswanti Indo Genetech**. It decouples internal SIG applications (**Tenant**) from external payment gateways (**Vendor**) so every internal product integrates once—using one S2S API, one Hosted Checkout flow, and one outbound webhook contract—while SIG operations can monitor server-managed **VendorAccount** records, toggle channels, switch gateways, and monitor payments from a single Admin Portal.
 
 ### Core Objectives (Phase 1)
 1. **Single Internal Integration Surface:** Internal **Tenant** backends integrate via authenticated S2S HMAC APIs and receive signed outbound **WebhookDelivery** notifications without knowing vendor-specific protocols.
@@ -26,7 +26,7 @@ SIG Pay (`be-sig-pay-2`) is the centralized internal payment gateway hub for **P
 | **Internal Application Backend (`Tenant`)** | Creates, queries, and cancels **Payment** records; receives signed outbound **WebhookDelivery** events. | S2S API (`/api/v1/payments/*`, protected by `tenant.signature`) |
 | **End Customer** | Views payment details, chooses or switches **PaymentChannel**, and completes payment on Hosted Checkout or vendor-hosted 3DS pages. | Public Hosted Checkout API (`/api/v1/checkout/*`) |
 | **External Payment Gateway (`Vendor`)** | Executes charges (`simulator`, `e2pay_fiuu`) and delivers inbound **VendorCallback** notifications and browser returns. | Inbound Callback API (`/api/v1/callbacks/vendors/*`) |
-| **Admin Portal Staff (`super_admin`, `operator`, `viewer`)** | Configures **Vendor** / **VendorAccount** / **Tenant** records, inspects payments and callbacks, runs demo payments/reconciliation, and retries webhooks per RBAC permissions. | Admin Portal API (`/api/v1/auth/*`, `/api/v1/admin/*`) |
+| **Admin Portal Staff (`super_admin`, `operator`, `viewer`)** | Manages **Vendor** / catalog / **Tenant** records, inspects server-managed **VendorAccount** status, monitors payments and callbacks, runs demo payments/reconciliation, and retries webhooks per RBAC permissions. | Admin Portal API (`/api/v1/auth/*`, `/api/v1/admin/*`) |
 
 ---
 
@@ -38,7 +38,7 @@ Modules follow a strictly unidirectional dependency order: `Auth` → `Vendor` �
 | Done | Order | Module | Depends On | Status | Specification | Core Deliverables |
 |---|---|---|---|---|---|---|
 | [x] | 1 | **`Auth`** | — | **Done** | [auth-module.md](./spec/auth-module.md) | Admin Sanctum login, single-use SVG CAPTCHA, login lockout, native Gate RBAC (`super_admin`, `operator`, `viewer`), SSO readiness columns/endpoint. |
-| [x] | 2 | **`Vendor`** | `Auth` | **Done** | [vendor-module.md](./spec/vendor-module.md) | Master **Vendor** kill-switch registry, encrypted multi-account **VendorAccount**, 2-tier **PaymentMethod**/**PaymentChannel** catalog, **VendorChannel** mappings, `VendorAdapterInterface`, `SimulatorAdapter`, `E2PayFiuuAdapter` (Fiuu Direct Server 1.4.0 & Hosted CC). |
+| [x] | 2 | **`Vendor`** | `Auth` | **Done** | [vendor-module.md](./spec/vendor-module.md) | Master **Vendor** kill-switch registry, server-managed multi-account **VendorAccount** (read-only Admin API, `.env` credentials by `code`), 2-tier **PaymentMethod**/**PaymentChannel** catalog, **VendorChannel** mappings, `VendorAdapterInterface`, `SimulatorAdapter`, `E2PayFiuuAdapter` (Fiuu Direct Server 1.4.0 & Hosted CC). |
 | [x] | 3 | **`Tenant`** | `Auth`, `Vendor` | **Done** | [tenant-module.md](./spec/tenant-module.md) | **Tenant** admin CRUD, dual-environment key generation & immediate rotation, per-environment **VendorAccount** binding & webhook/redirect URLs, permanent `tenant.signature` S2S HMAC middleware, cross-module `TenantService` seams. |
 | [x] | 4 | **`Payment`** | `Auth`, `Vendor`, `Tenant` | **Done** | [payment-module.md](./spec/payment-module.md) | S2S Payment create/show/cancel with idempotency conflict protection, Hosted Checkout & channel switching (best-effort cancel), `VendorRoutingService` (Phase 1 default binding), inbound **VendorCallback** & return URL handling, `DUPLICATE_PAYMENT`/`LATE_PAYMENT` anomaly detection, scheduled expiration & reconciliation, admin inspection/demo/sync APIs. |
 | [x] | 5 | **`Webhook`** | `Auth`, `Tenant`, `Payment` | **Done** | [webhook-module.md](./spec/webhook-module.md) | `PaymentStatusChanged` listener (`DB::afterCommit`), Redis queued **WebhookDelivery** with HMAC-SHA256 signing and 5-attempt exponential backoff on one record, admin delivery log & manual retry API. |
@@ -80,7 +80,7 @@ A module moves to **`Done`** (`[x]`) in the tracker above only when every check 
 
 `be-sig-pay-2` Phase 1 is complete when all five modules are marked **`Done`** in Section 3 and the following end-to-end flows are verified:
 
-- [ ] **Admin Bootstrap & Governance:** `super_admin` configures an active **VendorAccount** and **Tenant** (keys returned once only; `GET` responses expose zero secrets), while `operator` and `viewer` RBAC restrictions hold across all 5 modules.
+- [ ] **Admin Bootstrap & Governance:** Server seeds active **VendorAccount** records backed by `.env` credentials (read-only in Admin Portal, zero secrets in HTTP/DB per ADR 0005), `super_admin` configures a **Tenant** (keys returned once only; `GET` responses expose zero secrets), while `operator` and `viewer` RBAC restrictions hold across all 5 modules.
 - [ ] **Hosted Checkout + Channel Switch Flow:** **Tenant** creates a **Payment** via signed S2S request with `X-Idempotency-Key` → customer opens Hosted Checkout, selects a channel, switches to another channel (old attempt `CANCELLED` or `SUPERSEDED`), completes payment → inbound **VendorCallback** marks **Payment** `PAID` → **Tenant** receives signed `payment.paid` **WebhookDelivery**.
 - [ ] **Direct API Flow:** **Tenant** creates a **Payment** with `paymentChannel` → receives immediate vendor-agnostic `activeAttempt.instruction` (and hosted `FORM_POST` / `REDIRECT_URL` for `CREDIT_CARD` with zero PAN/CVV).
 - [ ] **Failure, Expiry, Cancellation, & Anomaly Safety:** Stale `PENDING` payments expire via scheduler, `Tenant` cancel performs best-effort vendor cancel, scheduled reconciliation updates stuck attempts, late duplicate payment callbacks set `anomaly_flag = DUPLICATE_PAYMENT` without corrupting status, and failed webhooks retry 5x with manual admin retry available.

@@ -74,23 +74,6 @@ class VendorServiceTest extends TestCase
         }
     }
 
-    public function test_find_active_account_throws_when_account_is_inactive(): void
-    {
-        $seededAccount = VendorAccount::firstOrFail();
-        $seededAccount->update(['is_active' => false]);
-
-        try {
-            $this->vendorService->findActiveAccount(
-                $seededAccount->id,
-                VendorEnvironment::SANDBOX
-            );
-            $this->fail('Expected BusinessException was not thrown.');
-        } catch (BusinessException $e) {
-            $this->assertSame(422, $e->status);
-            $this->assertSame('VENDOR_ACCOUNT_INACTIVE', $e->errorCode);
-        }
-    }
-
     public function test_find_active_account_throws_when_parent_vendor_is_inactive(): void
     {
         $seededAccount = VendorAccount::with('vendor')->firstOrFail();
@@ -154,11 +137,6 @@ class VendorServiceTest extends TestCase
         $this->assertCount(13, $this->vendorService->getAvailableChannelsForAccount($simulatorAccount));
         $vaMethod->update(['is_active' => true]);
 
-        // Level 2: VendorAccount inactive
-        $simulatorAccount->update(['is_active' => false]);
-        $this->assertCount(0, $this->vendorService->getAvailableChannelsForAccount($simulatorAccount->refresh()));
-        $simulatorAccount->update(['is_active' => true]);
-
         // Level 1: Vendor inactive
         $simulatorAccount->vendor->update(['is_active' => false]);
         $this->assertCount(0, $this->vendorService->getAvailableChannelsForAccount($simulatorAccount->refresh()));
@@ -214,11 +192,6 @@ class VendorServiceTest extends TestCase
         $qrisMethod->update(['is_active' => false]);
         $this->assertResolveThrows($simulatorAccount, 'QRIS', 50000, 422, 'PAYMENT_METHOD_INACTIVE');
         $qrisMethod->update(['is_active' => true]);
-
-        // Level 2: VendorAccount inactive
-        $simulatorAccount->update(['is_active' => false]);
-        $this->assertResolveThrows($simulatorAccount->refresh(), 'QRIS', 50000, 422, 'VENDOR_ACCOUNT_INACTIVE');
-        $simulatorAccount->update(['is_active' => true]);
 
         // Level 1: Vendor inactive
         $simulatorAccount->vendor->update(['is_active' => false]);

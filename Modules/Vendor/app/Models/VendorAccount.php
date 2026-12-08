@@ -13,22 +13,15 @@ class VendorAccount extends Model
 
     protected $fillable = [
         'vendor_id',
+        'code',
         'name',
         'environment',
-        'credentials',
-        'is_active',
-    ];
-
-    protected $hidden = [
-        'credentials',
     ];
 
     protected function casts(): array
     {
         return [
             'environment' => VendorEnvironment::class,
-            'credentials' => 'encrypted:array',
-            'is_active' => 'boolean',
         ];
     }
 

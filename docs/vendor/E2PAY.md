@@ -18,14 +18,15 @@ Fiuu splits payment-flow endpoints from merchant query/void APIs onto distinct h
 | **Payment Host** | `https://pay.fiuu.com` | `https://sandbox-payment.fiuu.com` | Direct Server (`/RMS/API/Direct/1.4.0/index.php`), Hosted Pay (`/RMS/pay/{MerchantID}/`), IPN ACK (`/RMS/API/chkstat/returnipn.php`), Channel Status (`/RMS/API/chkstat/channel_status.php`) |
 | **API Host** | `https://api.fiuu.com` | `https://sandbox-api.fiuu.com` | Requery (`/RMS/q_by_tid.php`, `/RMS/query/q_by_oid.php`, `/RMS/API/gate-query/index.php`), Void (`/RMS/API/VoidPendingCash/index.php`, `/RMS/API/VoidPendingNonCash/index.php`) |
 
-*(Legacy regional aliases such as `pg.e2pay.co.id`, `pg-sandbox.e2pay.co.id`, or `sandbox-pay.fiuu.com` are supported per `VendorAccount` via optional `paymentBaseUrl` / `apiBaseUrl` credential overrides.)*
+*(Legacy regional aliases such as `pg.e2pay.co.id`, `pg-sandbox.e2pay.co.id`, or `sandbox-pay.fiuu.com` are supported per `VendorAccount.code` via optional server-side `payment_base_url` / `api_base_url` overrides in `Modules/Vendor/config/config.php`.)*
 
-### Credentials (`VendorAccount.credentials`)
-- **`merchantId`** *(mandatory)*: Fiuu Merchant ID (`SB_*` in sandbox). Passed as `MerchantID`, `merchant_id`, `merchantID`, or `domain` depending on endpoint.
-- **`verifyKey`** *(mandatory)*: Outbound request signing key (used to compute `Signature`, `vcode`, requery `skey`, and void `checksum` / `Signature`).
-- **`secretKey`** *(mandatory)*: Inbound response verification key (used to verify callback/notification/return `skey` and requery `VrfKey`).
-- **`extendedVcode`** *(optional boolean, default `false`)*: Appends `{currency}` to Hosted Payment Page `vcode` when *"Use extended format for Verify Payment"* is enabled in the Fiuu Merchant Portal.
-- **`paymentBaseUrl` / `apiBaseUrl`** *(optional URLs)*: Per-account host overrides.
+### Credentials (Server-Side `.env` → `Modules/Vendor/config/config.php`, ADR 0005)
+All E2Pay/Fiuu secrets and host overrides live exclusively in server `.env` variables mapped explicitly by `VendorAccount.code` (e.g., `e2pay_sandbox`, `e2pay_production`) in `Modules/Vendor/config/config.php` — never persisted in the database or sent via HTTP payloads. Direct Server 1.4.0 and Hosted Payment Page (`CREDIT_CARD`) share the same Merchant ID and key pair per account `code`:
+- **`merchantId`** *(mandatory, e.g., `E2PAY_{ENV}_MERCHANT_ID`)*: Fiuu Merchant ID (`SB_*` in sandbox). Passed as `MerchantID`, `merchant_id`, `merchantID`, or `domain` depending on endpoint.
+- **`verifyKey`** *(mandatory, e.g., `E2PAY_{ENV}_VERIFY_KEY`)*: Outbound request signing key (used to compute `Signature`, `vcode`, requery `skey`, and void `checksum` / `Signature`).
+- **`secretKey`** *(mandatory, e.g., `E2PAY_{ENV}_SECRET_KEY`)*: Inbound response verification key (used to verify callback/notification/return `skey` and requery `VrfKey`).
+- **`extendedVcode`** *(optional boolean, default `false`, e.g., `E2PAY_{ENV}_EXTENDED_VCODE`)*: Appends `{currency}` to Hosted Payment Page `vcode` when *"Use extended format for Verify Payment"* is enabled in the Fiuu Merchant Portal.
+- **`paymentBaseUrl` / `apiBaseUrl`** *(optional URLs)*: Per-account host overrides in server config (defaulting to environment Payment/API Host URLs).
 
 ### Shared Formatting & Invariants
 - **Amount format**: Always 2 decimal places with `.` and no thousands separator (`number_format($amount, 2, '.', '')`, e.g. `"500000.00"`), even for `IDR`.

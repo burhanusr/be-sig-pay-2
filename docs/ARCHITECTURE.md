@@ -2,7 +2,7 @@
 
 `be-sig-pay-2` adalah pusat payment gateway internal PT Saraswanti Indo Genetech yang menghubungkan seluruh aplikasi internal (**Tenant**) ke berbagai penyedia payment gateway eksternal (**Vendor**: Simulator, E2Pay/Fiuu, dan siap untuk Midtrans/Xendit) melalui arsitektur **Modular Monolith** di Laravel 13 (`nwidart/laravel-modules`).
 
-Dokumen terkait: [PRD.md](./PRD.md) · [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [API_CONTRACT.md](./API_CONTRACT.md) · [ADR 0001](./adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](./adr/0002-vendor-agnostic-methods-and-routing-seam.md) · [ADR 0003](./adr/0003-api-error-contract-and-exception-handling.md) · [ADR 0004](./adr/0004-api-route-namespaces-and-trust-boundaries.md)
+Dokumen terkait: [PRD.md](./PRD.md) · [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [API_CONTRACT.md](./API_CONTRACT.md) · [ADR 0001](./adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](./adr/0002-vendor-agnostic-methods-and-routing-seam.md) · [ADR 0003](./adr/0003-api-error-contract-and-exception-handling.md) · [ADR 0004](./adr/0004-api-route-namespaces-and-trust-boundaries.md) · [ADR 0005](./adr/0005-server-managed-vendor-account-credentials.md)
 
 ---
 
@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|
 | **`Auth`** | Autentikasi admin portal berbasis Laravel Sanctum, SVG CAPTCHA custom, rate limiting login, RBAC (`super_admin`, `operator`, `viewer`), serta kolom kesiapan SSO internal. | `users`, `personal_access_tokens` |
 | **`Tenant`** | Registrasi aplikasi internal SIG, pengelolaan pasangan API key & secret key (terpisah Sandbox & Production), middleware autentikasi S2S HMAC (`tenant.signature`), penandatanganan outbound webhook per environment, konfigurasi `sandbox_webhook_url`/`prod_webhook_url` & `sandbox_default_redirect_url`/`prod_default_redirect_url`, serta pilihan `VendorAccount` default per environment. | `tenants` |
-| **`Vendor`** | Pusat registry master `Vendor` (global kill-switch), pengelolaan `VendorAccount` (kredensial terenkripsi per Sandbox/Production), katalog 2-tier `PaymentMethod` → `PaymentChannel`, pemetaan `VendorChannel` (kode vendor, batas `min`/`max`, expiry, `supports_cancel`), serta implementasi `VendorAdapterInterface` (`SimulatorAdapter`, `E2PayFiuuAdapter`, dan siap untuk `Midtrans`, `Xendit`). | `vendors`, `vendor_accounts`, `payment_methods`, `payment_channels`, `vendor_channels` |
+| **`Vendor`** | Pusat registry master `Vendor` (global kill-switch), registry `VendorAccount` berbasis server/seeder (hanya-baca di Admin Portal; kredensial rahasia dikelola eksklusif di `.env` → `Modules/Vendor/config/config.php` per `code`, lihat ADR 0005), katalog 2-tier `PaymentMethod` → `PaymentChannel`, pemetaan `VendorChannel` (kode vendor, batas `min`/`max`, expiry, `supports_cancel`), serta implementasi `VendorAdapterInterface` (`SimulatorAdapter`, `E2PayFiuuAdapter`, dan siap untuk `Midtrans`, `Xendit`). | `vendors`, `vendor_accounts`, `payment_methods`, `payment_channels`, `vendor_channels` |
 | **`Payment`** | Inti alur pembayaran: pembuatan `Payment` (S2S + idempotency), sesi Hosted Checkout, eksekusi `PaymentAttempt` (Direct API & Hosted Checkout), ganti channel bayar (Best-Effort Cancel), pemilihan vendor via `VendorRoutingService`, pencatatan & pemrosesan `VendorCallback`, kedaluwarsa (`expires_at`), pembatalan oleh `Tenant`, dan rekonsiliasi status ke vendor. | `payments`, `payment_attempts`, `vendor_callbacks` |
 | **`Webhook`** | Mendengar event `PaymentStatusChanged`, menandatangani payload HMAC-SHA256, mengirim notifikasi keluar ke `Tenant` via Queue Worker dengan exponential backoff retry (5x) pada 1 record `WebhookDelivery`, dan menyediakan retry manual dari admin. | `webhook_deliveries` |
 
@@ -134,9 +134,9 @@ erDiagram
     vendor_accounts {
         uuid id PK
         uuid vendor_id FK
+        string code UK "simulator_sandbox|e2pay_sandbox|e2pay_production|..."
         string name
         string environment "sandbox|production"
-        text credentials "encrypted:array"
         boolean is_active
     }
 

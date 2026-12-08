@@ -11,10 +11,9 @@ return new class extends Migration
         Schema::create('vendor_accounts', function (Blueprint $table) {
             $table->uuid('id')->primary();
             $table->foreignUuid('vendor_id')->constrained('vendors')->restrictOnDelete();
+            $table->string('code', 64)->unique();
             $table->string('name', 150);
             $table->string('environment', 30)->index();
-            $table->text('credentials');
-            $table->boolean('is_active')->default(true)->index();
             $table->timestamps();
 
             $table->index(['vendor_id', 'environment']);

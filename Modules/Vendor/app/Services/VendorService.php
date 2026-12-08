@@ -25,7 +25,7 @@ class VendorService
     {
         $query = Vendor::query();
 
-        if (!empty($dto['search'])) {
+        if (! empty($dto['search'])) {
             $searchTerm = $dto['search'];
             $query->where(function ($builder) use ($searchTerm) {
                 $builder->where('name', 'like', "%{$searchTerm}%")
@@ -65,46 +65,27 @@ class VendorService
     /**
      * @param  array<string, mixed>  $dto
      */
-    public function updateStatus(string $id, array $dto): Vendor
-    {
-        $vendor = $this->findOrFail($id);
-
-        $vendor->update([
-            'is_active' => (bool) $dto['isActive'],
-        ]);
-
-        return $vendor->refresh();
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
     public function paginateAccounts(array $dto): LengthAwarePaginator
     {
         $query = VendorAccount::query()->with('vendor');
 
-        if (!empty($dto['search'])) {
+        if (! empty($dto['search'])) {
             $searchTerm = $dto['search'];
             $query->where('name', 'like', "%{$searchTerm}%");
         }
 
-        if (!empty($dto['vendorId'])) {
+        if (! empty($dto['vendorId'])) {
             $query->where('vendor_id', $dto['vendorId']);
         }
 
-        if (!empty($dto['environment'])) {
+        if (! empty($dto['environment'])) {
             $query->where('environment', $dto['environment']);
-        }
-
-        if (array_key_exists('isActive', $dto) && $dto['isActive'] !== null) {
-            $query->where('is_active', (bool) $dto['isActive']);
         }
 
         $sortColumnMap = [
             'name' => 'name',
             'environment' => 'environment',
             'createdAt' => 'created_at',
-            'isActive' => 'is_active',
         ];
 
         $sortColumn = $sortColumnMap[$dto['sortField'] ?? 'name'] ?? 'name';
@@ -122,93 +103,13 @@ class VendorService
         return VendorAccount::query()->with('vendor')->findOrFail($id);
     }
 
-    /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function createAccount(array $dto): VendorAccount
-    {
-        $vendor = $this->findOrFail($dto['vendorId']);
-        $environment = VendorEnvironment::from($dto['environment']);
-
-        if ($vendor->code === VendorCode::SIMULATOR && $environment === VendorEnvironment::PRODUCTION) {
-            throw new BusinessException(
-                'Simulator vendor accounts are restricted to sandbox environment.',
-                422,
-                'SIMULATOR_PRODUCTION_FORBIDDEN'
-            );
-        }
-
-        $credentials = $this->filterCredentialValues($dto['credentials'] ?? []);
-
-        $createdAccount = VendorAccount::create([
-            'vendor_id' => $vendor->id,
-            'name' => $dto['name'],
-            'environment' => $environment,
-            'credentials' => $credentials,
-            'is_active' => (bool) ($dto['isActive'] ?? true),
-        ]);
-
-        return $createdAccount->load('vendor');
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function updateAccount(string $id, array $dto): VendorAccount
-    {
-        $vendorAccount = $this->findAccountOrFail($id);
-        $updates = [];
-
-        if (array_key_exists('name', $dto)) {
-            $updates['name'] = $dto['name'];
-        }
-
-        if (array_key_exists('isActive', $dto)) {
-            $updates['is_active'] = (bool) $dto['isActive'];
-        }
-
-        if (array_key_exists('credentials', $dto) && is_array($dto['credentials'])) {
-            $mergedCredentials = is_array($vendorAccount->credentials) ? $vendorAccount->credentials : [];
-
-            foreach ($dto['credentials'] as $key => $value) {
-                if ($value === null || $value === '') {
-                    unset($mergedCredentials[$key]);
-                } else {
-                    $mergedCredentials[$key] = $value;
-                }
-            }
-
-            $updates['credentials'] = $mergedCredentials;
-        }
-
-        if (!empty($updates)) {
-            $vendorAccount->update($updates);
-        }
-
-        return $vendorAccount->refresh()->load('vendor');
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function updateAccountStatus(string $id, array $dto): VendorAccount
-    {
-        $vendorAccount = $this->findAccountOrFail($id);
-
-        $vendorAccount->update([
-            'is_active' => (bool) $dto['isActive'],
-        ]);
-
-        return $vendorAccount->refresh()->load('vendor');
-    }
-
     public function findActiveAccount(string $vendorAccountId, VendorEnvironment $environment): VendorAccount
     {
         $vendorAccount = VendorAccount::query()
             ->with('vendor')
             ->find($vendorAccountId);
 
-        if (!$vendorAccount) {
+        if (! $vendorAccount) {
             throw new BusinessException(
                 'Vendor account not found.',
                 404,
@@ -224,15 +125,7 @@ class VendorService
             );
         }
 
-        if (!$vendorAccount->is_active) {
-            throw new BusinessException(
-                'Vendor account is inactive.',
-                422,
-                'VENDOR_ACCOUNT_INACTIVE'
-            );
-        }
-
-        if (!$vendorAccount->vendor || !$vendorAccount->vendor->is_active) {
+        if (! $vendorAccount->vendor || ! $vendorAccount->vendor->is_active) {
             throw new BusinessException(
                 'Parent vendor is inactive.',
                 422,
@@ -250,7 +143,7 @@ class VendorService
     {
         $query = PaymentMethod::query()->withCount('paymentChannels');
 
-        if (!empty($dto['search'])) {
+        if (! empty($dto['search'])) {
             $searchTerm = $dto['search'];
             $query->where(function ($builder) use ($searchTerm) {
                 $builder->where('name', 'like', "%{$searchTerm}%")
@@ -288,40 +181,11 @@ class VendorService
     /**
      * @param  array<string, mixed>  $dto
      */
-    public function updatePaymentMethod(string $id, array $dto): PaymentMethod
-    {
-        $paymentMethod = $this->findPaymentMethodOrFail($id);
-
-        $paymentMethod->update([
-            'name' => $dto['name'],
-            'sort_order' => (int) $dto['sortOrder'],
-        ]);
-
-        return $paymentMethod->refresh()->loadCount('paymentChannels');
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function updatePaymentMethodStatus(string $id, array $dto): PaymentMethod
-    {
-        $paymentMethod = $this->findPaymentMethodOrFail($id);
-
-        $paymentMethod->update([
-            'is_active' => (bool) $dto['isActive'],
-        ]);
-
-        return $paymentMethod->refresh()->loadCount('paymentChannels');
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
     public function paginatePaymentChannels(array $dto): LengthAwarePaginator
     {
         $query = PaymentChannel::query()->with(['paymentMethod', 'vendorChannels.vendor']);
 
-        if (!empty($dto['search'])) {
+        if (! empty($dto['search'])) {
             $searchTerm = $dto['search'];
             $query->where(function ($builder) use ($searchTerm) {
                 $builder->where('name', 'like', "%{$searchTerm}%")
@@ -329,7 +193,7 @@ class VendorService
             });
         }
 
-        if (!empty($dto['paymentMethodId'])) {
+        if (! empty($dto['paymentMethodId'])) {
             $query->where('payment_method_id', $dto['paymentMethodId']);
         }
 
@@ -363,40 +227,11 @@ class VendorService
     /**
      * @param  array<string, mixed>  $dto
      */
-    public function updatePaymentChannel(string $id, array $dto): PaymentChannel
-    {
-        $paymentChannel = $this->findPaymentChannelOrFail($id);
-
-        $paymentChannel->update([
-            'name' => $dto['name'],
-            'sort_order' => (int) $dto['sortOrder'],
-        ]);
-
-        return $paymentChannel->refresh()->load('paymentMethod');
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function updatePaymentChannelStatus(string $id, array $dto): PaymentChannel
-    {
-        $paymentChannel = $this->findPaymentChannelOrFail($id);
-
-        $paymentChannel->update([
-            'is_active' => (bool) $dto['isActive'],
-        ]);
-
-        return $paymentChannel->refresh()->load('paymentMethod');
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
     public function paginateVendorChannels(array $dto): LengthAwarePaginator
     {
         $query = VendorChannel::query()->with(['vendor', 'paymentChannel.paymentMethod']);
 
-        if (!empty($dto['search'])) {
+        if (! empty($dto['search'])) {
             $searchTerm = $dto['search'];
             $query->where(function ($builder) use ($searchTerm) {
                 $builder->where('vendor_channel_code', 'like', "%{$searchTerm}%")
@@ -411,11 +246,11 @@ class VendorService
             });
         }
 
-        if (!empty($dto['vendorId'])) {
+        if (! empty($dto['vendorId'])) {
             $query->where('vendor_id', $dto['vendorId']);
         }
 
-        if (!empty($dto['paymentChannelId'])) {
+        if (! empty($dto['paymentChannelId'])) {
             $query->where('payment_channel_id', $dto['paymentChannelId']);
         }
 
@@ -449,44 +284,13 @@ class VendorService
     }
 
     /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function updateVendorChannel(string $id, array $dto): VendorChannel
-    {
-        $vendorChannel = $this->findVendorChannelOrFail($id);
-
-        $vendorChannel->update([
-            'min_amount' => (int) $dto['minAmount'],
-            'max_amount' => $dto['maxAmount'] !== null ? (int) $dto['maxAmount'] : null,
-            'default_expiry_minutes' => (int) $dto['defaultExpiryMinutes'],
-            'supports_cancel' => (bool) $dto['supportsCancel'],
-        ]);
-
-        return $vendorChannel->refresh()->load(['vendor', 'paymentChannel.paymentMethod']);
-    }
-
-    /**
-     * @param  array<string, mixed>  $dto
-     */
-    public function updateVendorChannelStatus(string $id, array $dto): VendorChannel
-    {
-        $vendorChannel = $this->findVendorChannelOrFail($id);
-
-        $vendorChannel->update([
-            'is_active' => (bool) $dto['isActive'],
-        ]);
-
-        return $vendorChannel->refresh()->load(['vendor', 'paymentChannel.paymentMethod']);
-    }
-
-    /**
      * @return Collection<int, VendorChannel>
      */
     public function getAvailableChannelsForAccount(VendorAccount $account, ?int $amount = null): Collection
     {
         $account->loadMissing('vendor');
 
-        if (!$account->is_active || !$account->vendor || !$account->vendor->is_active) {
+        if (! $account->vendor || ! $account->vendor->is_active) {
             return new Collection;
         }
 
@@ -518,15 +322,7 @@ class VendorService
     {
         $account->loadMissing('vendor');
 
-        if (!$account->is_active) {
-            throw new BusinessException(
-                'Vendor account is inactive.',
-                422,
-                'VENDOR_ACCOUNT_INACTIVE'
-            );
-        }
-
-        if (!$account->vendor || !$account->vendor->is_active) {
+        if (! $account->vendor || ! $account->vendor->is_active) {
             throw new BusinessException(
                 'Parent vendor is inactive.',
                 422,
@@ -539,7 +335,7 @@ class VendorService
             ->where('code', $paymentChannelCode)
             ->first();
 
-        if (!$paymentChannel) {
+        if (! $paymentChannel) {
             throw new BusinessException(
                 "Payment channel '{$paymentChannelCode}' not found.",
                 404,
@@ -547,7 +343,7 @@ class VendorService
             );
         }
 
-        if (!$paymentChannel->paymentMethod || !$paymentChannel->paymentMethod->is_active) {
+        if (! $paymentChannel->paymentMethod || ! $paymentChannel->paymentMethod->is_active) {
             throw new BusinessException(
                 "Payment method for channel '{$paymentChannelCode}' is inactive.",
                 422,
@@ -555,7 +351,7 @@ class VendorService
             );
         }
 
-        if (!$paymentChannel->is_active) {
+        if (! $paymentChannel->is_active) {
             throw new BusinessException(
                 "Payment channel '{$paymentChannelCode}' is inactive.",
                 422,
@@ -569,7 +365,7 @@ class VendorService
             ->where('payment_channel_id', $paymentChannel->id)
             ->first();
 
-        if (!$vendorChannel) {
+        if (! $vendorChannel) {
             throw new BusinessException(
                 "Payment channel '{$paymentChannelCode}' is not mapped for this vendor.",
                 422,
@@ -577,7 +373,7 @@ class VendorService
             );
         }
 
-        if (!$vendorChannel->is_active) {
+        if (! $vendorChannel->is_active) {
             throw new BusinessException(
                 "Vendor channel for '{$paymentChannelCode}' is inactive.",
                 422,
@@ -628,17 +424,5 @@ class VendorService
                 'UNSUPPORTED_VENDOR_ADAPTER'
             ),
         };
-    }
-
-    /**
-     * @param  array<string, mixed>  $credentials
-     * @return array<string, mixed>
-     */
-    private function filterCredentialValues(array $credentials): array
-    {
-        return array_filter(
-            $credentials,
-            static fn ($value): bool => $value !== null && $value !== ''
-        );
     }
 }

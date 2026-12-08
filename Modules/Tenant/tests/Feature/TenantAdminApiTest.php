@@ -98,9 +98,9 @@ class TenantAdminApiTest extends TestCase
             ->firstOrFail();
         $prodAccount = VendorAccount::create([
             'vendor_id' => $vendor->id,
+            'code' => 'simulator_prod_'.uniqid(),
             'name' => 'Simulator Prod Account',
             'environment' => VendorEnvironment::PRODUCTION,
-            'credentials' => ['webhookSecret' => 'prod-secret'],
             'is_active' => true,
         ]);
 
@@ -166,21 +166,6 @@ class TenantAdminApiTest extends TestCase
             'name' => 'Test App',
             'appId' => 'test-wrong-env',
             'prodVendorAccountId' => $sandboxAccount->id,
-        ])->assertStatus(422);
-
-        // Inactive account
-        $inactiveAccount = VendorAccount::create([
-            'vendor_id' => $vendor->id,
-            'name' => 'Inactive Sandbox',
-            'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => [],
-            'is_active' => false,
-        ]);
-
-        $this->postJson('/api/v1/admin/tenants', [
-            'name' => 'Test App',
-            'appId' => 'test-inactive-acc',
-            'sandboxVendorAccountId' => $inactiveAccount->id,
         ])->assertStatus(422);
 
         // Parent vendor inactive
@@ -519,9 +504,9 @@ class TenantAdminApiTest extends TestCase
 
         return VendorAccount::create([
             'vendor_id' => $vendor->id,
+            'code' => 'acc_'.$environment->value.'_'.uniqid(),
             'name' => 'Account '.$environment->value.' '.uniqid(),
             'environment' => $environment,
-            'credentials' => ['server_key' => 'test-key'],
             'is_active' => $isActive,
         ]);
     }

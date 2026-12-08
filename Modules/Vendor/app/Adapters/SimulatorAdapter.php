@@ -2,6 +2,7 @@
 
 namespace Modules\Vendor\Adapters;
 
+use App\Exceptions\BusinessException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Modules\Vendor\Contracts\VendorAdapterInterface;
@@ -122,7 +123,7 @@ class SimulatorAdapter implements VendorAdapterInterface
         $payload = $this->resolveCallbackPayload($input);
         $vendorOrderId = $payload['vendorOrderId'] ?? null;
 
-        if (!is_string($vendorOrderId) || trim($vendorOrderId) === '') {
+        if (! is_string($vendorOrderId) || trim($vendorOrderId) === '') {
             return null;
         }
 
@@ -132,12 +133,11 @@ class SimulatorAdapter implements VendorAdapterInterface
     public function verifyAndParseCallback(VendorAccount $account, VendorCallbackInput $input): ParsedVendorCallback
     {
         $payload = $this->resolveCallbackPayload($input);
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $webhookSecret = $credentials['webhookSecret'] ?? null;
+        $webhookSecret = $this->requireWebhookSecret($account);
         $providedSignature = $this->extractHeader($input->headers, 'X-Simulator-Signature');
 
         $signatureValid = false;
-        if (is_string($webhookSecret) && $webhookSecret !== '' && is_string($providedSignature) && $providedSignature !== '') {
+        if (is_string($providedSignature) && $providedSignature !== '') {
             $expectedSignature = hash_hmac('sha256', $input->rawBody, $webhookSecret);
             $signatureValid = hash_equals($expectedSignature, $providedSignature);
         }
@@ -182,7 +182,7 @@ class SimulatorAdapter implements VendorAdapterInterface
      */
     private function resolveCallbackPayload(VendorCallbackInput $input): array
     {
-        if (!empty($input->payload)) {
+        if (! empty($input->payload)) {
             return $input->payload;
         }
 
@@ -217,5 +217,37 @@ class SimulatorAdapter implements VendorAdapterInterface
         }
 
         return null;
+    }
+
+    private function requireWebhookSecret(VendorAccount $account): string
+    {
+        if (! is_string($account->code) || trim($account->code) === '') {
+            throw new BusinessException(
+                'Vendor account credentials are not configured.',
+                503,
+                'VENDOR_CREDENTIALS_NOT_CONFIGURED',
+                context: [
+                    'vendor' => $this->vendorCode(),
+                    'vendorAccountId' => $account->id,
+                ],
+            );
+        }
+
+        $config = config("vendor.accounts.{$account->code}");
+        $webhookSecret = is_array($config) ? ($config['webhook_secret'] ?? $config['webhookSecret'] ?? null) : null;
+
+        if (! is_string($webhookSecret) || trim($webhookSecret) === '') {
+            throw new BusinessException(
+                'Vendor account credentials are not configured.',
+                503,
+                'VENDOR_CREDENTIALS_NOT_CONFIGURED',
+                context: [
+                    'vendor' => $this->vendorCode(),
+                    'vendorAccountId' => $account->id,
+                ],
+            );
+        }
+
+        return trim($webhookSecret);
     }
 }

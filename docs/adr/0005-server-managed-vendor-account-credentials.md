@@ -1,0 +1,19 @@
+# Server-Managed VendorAccount Credentials
+
+To eliminate browser-layer, proxy/WAF body-logging, SSRF URL-override, and database credential exposure risks for external payment gateway secrets, SIG Pay enforces a **zero vendor secret over HTTP and zero vendor secret in database** boundary for **VendorAccount**. The `vendor_accounts` table stores only non-secret identity metadata (`id`, `vendor_id`, unique `code`, `name`, `environment`, `is_active`) seeded and maintained manually on the server, while all sensitive credentials and host overrides (`merchantId`, `verifyKey`, `secretKey`, `extendedVcode`, `paymentBaseUrl`, `apiBaseUrl`, `webhookSecret`) live exclusively in server `.env` variables mapped explicitly by `code` inside `Modules/Vendor/config/config.php`. The Admin Portal endpoints for **VendorAccount** (`/api/v1/admin/vendor-accounts`) become strictly read-only (`GET` list and detail only—no create, edit, or `isActive` kill-switch mutations).
+
+## Considered Options
+
+- **Keep encrypted `credentials` in `vendor_accounts` submitted via Admin Portal HTTP payloads**: Allows self-service onboarding and key rotation from the browser over HTTPS + VPN, but exposes raw `verifyKey`/`secretKey` to browser-layer threats (XSS, extensions, DevTools), corporate TLS-terminating proxy/WAF body logs, arbitrary `paymentBaseUrl`/`apiBaseUrl` SSRF overrides, and database+`APP_KEY` compromise.
+- **Keep encrypted `credentials` in DB provisioned only via Artisan CLI**: Removes secrets from HTTP payloads while supporting dynamic multi-MID rows, but still persists gateway secrets in the database and introduces a separate CLI workflow out of sync with `.env` / secret-manager deployments.
+- **Dynamic `.env` manifest parser (`VENDOR_ACCOUNT_PROFILES=...`) + `vendor:sync-accounts` command + Admin Portal kill-switch**: Supports adding MIDs without editing `config/config.php` and instant UI kill-switches, but adds unnecessary parsing machinery and admin mutation surface while SIG's immediate priority is connecting payments cleanly to E2Pay with minimal operational complexity.
+
+## Consequences
+
+- `vendor_accounts` drops the `credentials` column and adds a unique `code` column (e.g., `simulator_sandbox`, `e2pay_sandbox`, `e2pay_production`) that links each database row to its explicit credential block in `Modules/Vendor/config/config.php` (`config:cache`-safe, zero `env()` calls outside `config/*.php`).
+- Multi-MID remains supported by adding a new `code` entry manually in `.env`, `Modules/Vendor/config/config.php`, and `VendorDatabaseSeeder` (idempotent by `code`); existing UUID foreign keys from `tenants` and `payment_attempts` remain intact.
+- For E2Pay/Fiuu, both Direct Server 1.4.0 and Hosted Payment Page (`CREDIT_CARD`) share the same `merchantId`, `verifyKey`, and `secretKey` per account `code` along with environment payment/API base URLs.
+- `/api/v1/admin/vendor-accounts` exposes only `GET` index and `GET` show with simplified metadata (`id`, `vendorId`, `code`, `name`, `environment`), removing `is_active`, `configuredCredentialKeys`, `credentialsConfigured`, `POST`, `PUT`, and `PUT .../status` routes as well as the corresponding create/edit/toggle UI in `fe-sig-pay-2`.
+- All other `Vendor` Admin API resources (`vendors`, `payment-methods`, `payment-channels`, `vendor-channels`) are also strictly read-only (`GET` only); `is_active` columns on catalog tables remain server/seeder-managed only.
+- Adapters fail closed at runtime (`BusinessException` `502`/`503`, `VENDOR_CREDENTIALS_NOT_CONFIGURED`) whenever a referenced account `code` has missing or empty credentials in server config, without exposing env variable names or values to clients.
+- **Tenant** S2S `secret_key` lifecycle (server-generated, returned once on creation/rotation) is unchanged and intentionally outside the scope of this decision.

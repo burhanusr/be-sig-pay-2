@@ -4,7 +4,6 @@ namespace Modules\Vendor\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
-use Modules\Vendor\Http\Requests\UpdateVendorStatusRequest;
 use Modules\Vendor\Http\Requests\VendorIndexRequest;
 use Modules\Vendor\Http\Resources\VendorResource;
 use Modules\Vendor\Services\VendorService;
@@ -41,20 +40,6 @@ class VendorController extends Controller
         return response()->success(
             new VendorResource($vendor),
             'Vendor retrieved successfully.'
-        );
-    }
-
-    public function updateStatus(UpdateVendorStatusRequest $request, string $id): JsonResponse
-    {
-        $dto = [
-            'isActive' => (bool) $request->validated('isActive'),
-        ];
-
-        $updatedVendor = $this->vendorService->updateStatus($id, $dto);
-
-        return response()->success(
-            new VendorResource($updatedVendor),
-            'Vendor status updated successfully.'
         );
     }
 }

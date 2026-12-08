@@ -13,7 +13,7 @@ Penyedia layanan payment gateway eksternal seperti E2Pay/Fiuu, Midtrans, atau Xe
 _Avoid_: Gateway, Provider, Driver
 
 **VendorAccount**:
-Konfigurasi akun merchant dan kredensial milik SIG pada satu **Vendor** untuk satu lingkungan Sandbox atau Production.
+Identitas akun merchant milik SIG pada satu **Vendor** untuk satu lingkungan Sandbox atau Production yang dikelola di sisi server dan tertaut ke kredensial rahasia milik SIG pada **Vendor** tersebut.
 _Avoid_: Merchant, VendorConfig
 
 **PaymentMethod**:

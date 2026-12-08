@@ -158,67 +158,14 @@ class VendorAdminApiTest extends TestCase
             ->assertJsonPath('errorCode', 'NOT_FOUND');
     }
 
-    public function test_super_admin_can_toggle_vendor_kill_switch_status(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $e2payFiuu = Vendor::where('code', VendorCode::E2PAY_FIUU->value)->firstOrFail();
-
-        $this->putJson("/api/v1/admin/vendors/{$e2payFiuu->id}/status", ['isActive' => false])
-            ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $e2payFiuu->id)
-            ->assertJsonPath('data.isActive', false);
-
-        $this->assertFalse($e2payFiuu->fresh()->is_active);
-
-        $this->putJson("/api/v1/admin/vendors/{$e2payFiuu->id}/status", ['isActive' => true])
-            ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.isActive', true);
-
-        $this->assertTrue($e2payFiuu->fresh()->is_active);
-    }
-
-    public function test_operator_viewer_and_inactive_user_cannot_toggle_vendor_status(): void
-    {
-        $simulator = Vendor::where('code', VendorCode::SIMULATOR->value)->firstOrFail();
-
-        foreach ([
-            $this->createUser(UserRole::OPERATOR),
-            $this->createUser(UserRole::VIEWER),
-            $this->createUser(UserRole::SUPER_ADMIN, false),
-        ] as $user) {
-            Sanctum::actingAs($user);
-
-            $this->putJson("/api/v1/admin/vendors/{$simulator->id}/status", ['isActive' => false])
-                ->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-        }
-
-        $this->assertTrue($simulator->fresh()->is_active);
-    }
-
-    public function test_update_vendor_status_validates_payload_and_returns_404_for_unknown_id(): void
+    public function test_master_vendor_registry_is_read_only(): void
     {
         Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
 
         $simulator = Vendor::where('code', VendorCode::SIMULATOR->value)->firstOrFail();
 
-        $this->putJson("/api/v1/admin/vendors/{$simulator->id}/status", [])
-            ->assertStatus(422)
-            ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
-
-        $this->putJson('/api/v1/admin/vendors/00000000-0000-0000-0000-000000000000/status', ['isActive' => false])
-            ->assertStatus(404)
-            ->assertJsonPath('errorCode', 'NOT_FOUND');
-    }
-
-    public function test_master_vendor_registry_does_not_expose_post_or_delete_endpoints(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $simulator = Vendor::where('code', VendorCode::SIMULATOR->value)->firstOrFail();
+        $this->putJson("/api/v1/admin/vendors/{$simulator->id}/status", ['isActive' => false])
+            ->assertStatus(404);
 
         $this->postJson('/api/v1/admin/vendors', [
             'code' => 'midtrans',

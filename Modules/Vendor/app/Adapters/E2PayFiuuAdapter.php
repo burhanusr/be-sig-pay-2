@@ -24,6 +24,10 @@ use Throwable;
 
 class E2PayFiuuAdapter implements VendorAdapterInterface
 {
+    private const HTTP_TIMEOUT_SECONDS = 20;
+
+    private const USER_AGENT = 'curl';
+
     /**
      * @var array<int, string>
      */
@@ -54,12 +58,14 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
 
         $canonicalChannelCode = $channel->paymentChannel?->code ?? $channel->vendor_channel_code;
         if ($canonicalChannelCode === 'CREDIT_CARD' || $channel->vendor_channel_code === 'CIMB_NIAGA') {
-            $extendedVcode = (bool) (($account->credentials['extendedVcode'] ?? false));
+            $accountConfig = $this->resolveAccountConfig($account);
+            $extendedVcode = filter_var($accountConfig['extended_vcode'] ?? $accountConfig['extendedVcode'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $hostedVcode = $extendedVcode
                 ? $this->generateVcode($formattedAmount, $merchantId, $request->vendorOrderId, $verifyKey, $currency)
                 : $signature;
 
             return $this->buildHostedCreditCardFormPost(
+                account: $account,
                 baseUrl: $baseUrl,
                 merchantId: $merchantId,
                 channel: $channel,
@@ -71,7 +77,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
             );
         }
 
-        $directServerPath = (string) config('vendor.e2pay_fiuu.paths.direct_server', '/RMS/API/Direct/1.4.0/index.php');
+        $directServerPath = $this->resolvePath($account, 'direct_server', '/RMS/API/Direct/1.4.0/index.php');
         $endpoint = $baseUrl.$directServerPath;
 
         $formParams = [
@@ -127,7 +133,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
 
         if ($useTid) {
             $idValue = $rawRef;
-            $requeryPath = (string) config('vendor.e2pay_fiuu.paths.q_by_tid', '/RMS/q_by_tid.php');
+            $requeryPath = $this->resolvePath($account, 'q_by_tid', '/RMS/q_by_tid.php');
             $formParams = [
                 'txID' => $idValue,
                 'domain' => $merchantId,
@@ -137,7 +143,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
             ];
         } else {
             $idValue = $request->vendorOrderId;
-            $requeryPath = (string) config('vendor.e2pay_fiuu.paths.q_by_oid', '/RMS/query/q_by_oid.php');
+            $requeryPath = $this->resolvePath($account, 'q_by_oid', '/RMS/query/q_by_oid.php');
             $formParams = [
                 'oID' => $idValue,
                 'domain' => $merchantId,
@@ -233,25 +239,15 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
             );
         }
 
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $merchantId = (string) ($credentials['merchantId'] ?? '');
-        $verifyKey = (string) ($credentials['verifyKey'] ?? '');
-
-        if ($merchantId === '' || $verifyKey === '') {
-            return new VendorCancelResult(
-                cancelled: false,
-                supported: true,
-                reason: 'Missing required E2Pay/Fiuu credentials for cancellation.',
-                rawResponse: [],
-            );
-        }
+        $merchantId = $this->requireCredential($account, 'merchantId');
+        $verifyKey = $this->requireCredential($account, 'verifyKey');
 
         $txnId = (string) ($request->vendorReferenceId ?? '');
         $formattedAmount = $this->formatAmount($request->amount ?? 0);
         $apiBaseUrl = $this->resolveApiBaseUrl($account);
 
         if (in_array($channelCode, self::CANCELLABLE_OTC_CHANNELS, true)) {
-            $voidPath = (string) config('vendor.e2pay_fiuu.paths.void_pending_cash', '/RMS/API/VoidPendingCash/index.php');
+            $voidPath = $this->resolvePath($account, 'void_pending_cash', '/RMS/API/VoidPendingCash/index.php');
             $formParams = [
                 'tranID' => $txnId,
                 'amount' => $formattedAmount,
@@ -276,7 +272,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
                 );
             }
 
-            $voidPath = (string) config('vendor.e2pay_fiuu.paths.void_pending_non_cash', '/RMS/API/VoidPendingNonCash/index.php');
+            $voidPath = $this->resolvePath($account, 'void_pending_non_cash', '/RMS/API/VoidPendingNonCash/index.php');
             $formParams = [
                 'ReferenceNo' => $txnId,
                 'TxnChannel' => $vendorChannelCode,
@@ -340,9 +336,8 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
     public function verifyAndParseCallback(VendorAccount $account, VendorCallbackInput $input): ParsedVendorCallback
     {
         $payload = $this->resolveCallbackPayload($input);
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $merchantId = (string) ($credentials['merchantId'] ?? '');
-        $secretKey = $credentials['secretKey'] ?? null;
+        $merchantId = $this->requireCredential($account, 'merchantId');
+        $secretKey = $this->requireCredential($account, 'secretKey');
 
         $tranId = (string) ($payload['tranID'] ?? '');
         $orderId = (string) ($payload['orderid'] ?? '');
@@ -410,7 +405,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
         $callbackAckParams['treq'] = 1;
 
         $paymentBaseUrl = $this->resolvePaymentBaseUrl($account);
-        $returnIpnPath = (string) config('vendor.e2pay_fiuu.paths.return_ipn', '/RMS/API/chkstat/returnipn.php');
+        $returnIpnPath = $this->resolvePath($account, 'return_ipn', '/RMS/API/chkstat/returnipn.php');
 
         try {
             Http::asForm()
@@ -427,6 +422,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
     }
 
     private function buildHostedCreditCardFormPost(
+        VendorAccount $account,
         string $baseUrl,
         string $merchantId,
         VendorChannel $channel,
@@ -436,7 +432,7 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
         string $normalizedPhone,
         string $signature,
     ): VendorChargeResult {
-        $hostedPayPath = rtrim((string) config('vendor.e2pay_fiuu.paths.hosted_pay', '/RMS/pay'), '/');
+        $hostedPayPath = rtrim($this->resolvePath($account, 'hosted_pay', '/RMS/pay'), '/');
         $actionUrl = "{$baseUrl}{$hostedPayPath}/{$merchantId}/";
         $expiresAt = $request->expiresAt ?? Carbon::now('UTC')->addMinutes($channel->default_expiry_minutes);
 
@@ -668,38 +664,34 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
 
     private function resolvePaymentBaseUrl(VendorAccount $account): string
     {
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $overrideBaseUrl = $credentials['paymentBaseUrl'] ?? $credentials['baseUrl'] ?? null;
+        $accountConfig = $this->resolveAccountConfig($account);
+        $overrideBaseUrl = $accountConfig['payment_base_url'] ?? $accountConfig['paymentBaseUrl'] ?? $accountConfig['baseUrl'] ?? null;
 
         if (is_string($overrideBaseUrl) && trim($overrideBaseUrl) !== '') {
             return rtrim(trim($overrideBaseUrl), '/');
         }
 
-        $environmentKey = $account->environment === VendorEnvironment::PRODUCTION ? 'production' : 'sandbox';
-        $configuredBaseUrl = (string) config(
-            "vendor.e2pay_fiuu.{$environmentKey}.payment_base_url",
-            $environmentKey === 'production' ? 'https://pay.fiuu.com' : 'https://sandbox-payment.fiuu.com'
-        );
+        $defaultBaseUrl = $account->environment === VendorEnvironment::PRODUCTION
+            ? 'https://pay.fiuu.com'
+            : 'https://sandbox-payment.fiuu.com';
 
-        return rtrim($configuredBaseUrl, '/');
+        return rtrim($defaultBaseUrl, '/');
     }
 
     private function resolveApiBaseUrl(VendorAccount $account): string
     {
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $overrideBaseUrl = $credentials['apiBaseUrl'] ?? $credentials['baseUrl'] ?? null;
+        $accountConfig = $this->resolveAccountConfig($account);
+        $overrideBaseUrl = $accountConfig['api_base_url'] ?? $accountConfig['apiBaseUrl'] ?? $accountConfig['baseUrl'] ?? null;
 
         if (is_string($overrideBaseUrl) && trim($overrideBaseUrl) !== '') {
             return rtrim(trim($overrideBaseUrl), '/');
         }
 
-        $environmentKey = $account->environment === VendorEnvironment::PRODUCTION ? 'production' : 'sandbox';
-        $configuredBaseUrl = (string) config(
-            "vendor.e2pay_fiuu.{$environmentKey}.api_base_url",
-            $environmentKey === 'production' ? 'https://api.fiuu.com' : 'https://sandbox-api.fiuu.com'
-        );
+        $defaultBaseUrl = $account->environment === VendorEnvironment::PRODUCTION
+            ? 'https://api.fiuu.com'
+            : 'https://sandbox-api.fiuu.com';
 
-        return rtrim($configuredBaseUrl, '/');
+        return rtrim($defaultBaseUrl, '/');
     }
 
     /**
@@ -779,36 +771,75 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
 
     private function resolveBaseUrl(VendorAccount $account): string
     {
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $overrideBaseUrl = $credentials['baseUrl'] ?? null;
+        $accountConfig = $this->resolveAccountConfig($account);
+        $overrideBaseUrl = $accountConfig['base_url'] ?? $accountConfig['baseUrl'] ?? null;
 
         if (is_string($overrideBaseUrl) && trim($overrideBaseUrl) !== '') {
             return rtrim(trim($overrideBaseUrl), '/');
         }
 
-        $environmentKey = $account->environment === VendorEnvironment::PRODUCTION ? 'production' : 'sandbox';
-        $configuredBaseUrl = (string) config(
-            "vendor.e2pay_fiuu.{$environmentKey}.base_url",
-            $environmentKey === 'production' ? 'https://pg.e2pay.co.id' : 'https://pg-sandbox.e2pay.co.id'
-        );
+        $defaultBaseUrl = $account->environment === VendorEnvironment::PRODUCTION
+            ? 'https://pg.e2pay.co.id'
+            : 'https://pg-sandbox.e2pay.co.id';
 
-        return rtrim($configuredBaseUrl, '/');
+        return rtrim($defaultBaseUrl, '/');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function resolveAccountConfig(VendorAccount $account): array
+    {
+        if (! is_string($account->code) || trim($account->code) === '') {
+            throw new BusinessException(
+                'Vendor account credentials are not configured.',
+                503,
+                'VENDOR_CREDENTIALS_NOT_CONFIGURED',
+                context: [
+                    'vendor' => $this->vendorCode(),
+                    'vendorAccountId' => $account->id,
+                ],
+            );
+        }
+
+        $config = config("vendor.accounts.{$account->code}");
+
+        if (! is_array($config)) {
+            throw new BusinessException(
+                'Vendor account credentials are not configured.',
+                503,
+                'VENDOR_CREDENTIALS_NOT_CONFIGURED',
+                context: [
+                    'vendor' => $this->vendorCode(),
+                    'vendorAccountId' => $account->id,
+                ],
+            );
+        }
+
+        return $config;
     }
 
     private function requireCredential(VendorAccount $account, string $key): string
     {
-        $credentials = is_array($account->credentials) ? $account->credentials : [];
-        $value = $credentials[$key] ?? null;
+        $accountConfig = $this->resolveAccountConfig($account);
+        $snakeKey = match ($key) {
+            'merchantId' => 'merchant_id',
+            'verifyKey' => 'verify_key',
+            'secretKey' => 'secret_key',
+            'extendedVcode' => 'extended_vcode',
+            default => $key,
+        };
+
+        $value = $accountConfig[$snakeKey] ?? $accountConfig[$key] ?? null;
 
         if (! is_string($value) || trim($value) === '') {
             throw new BusinessException(
-                "E2Pay/Fiuu account is missing required credential '{$key}'.",
-                502,
-                'VENDOR_REQUEST_FAILED',
+                'Vendor account credentials are not configured.',
+                503,
+                'VENDOR_CREDENTIALS_NOT_CONFIGURED',
                 context: [
                     'vendor' => $this->vendorCode(),
                     'vendorAccountId' => $account->id,
-                    'missingKey' => $key,
                 ],
             );
         }
@@ -840,14 +871,26 @@ class E2PayFiuuAdapter implements VendorAdapterInterface
         return substr($digits, 0, 14);
     }
 
+    private function resolvePath(VendorAccount $account, string $key, string $default): string
+    {
+        $accountConfig = $this->resolveAccountConfig($account);
+        $paths = $accountConfig['paths'] ?? null;
+
+        if (is_array($paths) && is_string($paths[$key] ?? null) && trim($paths[$key]) !== '') {
+            return trim($paths[$key]);
+        }
+
+        return $default;
+    }
+
     private function resolveTimeout(): int
     {
-        return (int) config('vendor.e2pay_fiuu.timeout', 20);
+        return self::HTTP_TIMEOUT_SECONDS;
     }
 
     private function resolveUserAgent(): string
     {
-        return (string) config('vendor.e2pay_fiuu.user_agent', 'curl');
+        return self::USER_AGENT;
     }
 
     /**

@@ -119,106 +119,20 @@ class PaymentChannelAdminApiTest extends TestCase
             ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
     }
 
-    public function test_super_admin_can_update_payment_channel_name_and_sort_order_while_code_and_payment_method_id_remain_immutable(): void
+    public function test_payment_channels_are_read_only(): void
     {
         Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
 
         $vaBca = PaymentChannel::where('code', 'VA_BCA')->firstOrFail();
-        $ewallet = PaymentMethod::where('code', 'EWALLET')->firstOrFail();
-        $originalMethodId = $vaBca->payment_method_id;
 
         $this->putJson("/api/v1/admin/payment-channels/{$vaBca->id}", [
-            'code' => 'HACKED_CHANNEL',
-            'paymentMethodId' => $ewallet->id,
             'name' => 'Bank Central Asia VA',
             'sortOrder' => 15,
-        ])->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $vaBca->id)
-            ->assertJsonPath('data.code', 'VA_BCA')
-            ->assertJsonPath('data.paymentMethodId', $originalMethodId)
-            ->assertJsonPath('data.name', 'Bank Central Asia VA')
-            ->assertJsonPath('data.sortOrder', 15);
+        ])->assertStatus(404);
 
-        $vaBca->refresh();
-        $this->assertSame('VA_BCA', $vaBca->code);
-        $this->assertSame($originalMethodId, $vaBca->payment_method_id);
-        $this->assertSame('Bank Central Asia VA', $vaBca->name);
-        $this->assertSame(15, $vaBca->sort_order);
-    }
-
-    public function test_super_admin_can_toggle_payment_channel_status(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $vaBca = PaymentChannel::where('code', 'VA_BCA')->firstOrFail();
-
-        $this->putJson("/api/v1/admin/payment-channels/{$vaBca->id}/status", ['isActive' => false])
-            ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $vaBca->id)
-            ->assertJsonPath('data.isActive', false);
-
-        $this->assertFalse($vaBca->fresh()->is_active);
-    }
-
-    public function test_operator_viewer_and_inactive_user_cannot_update_payment_channel_or_status(): void
-    {
-        $vaBca = PaymentChannel::where('code', 'VA_BCA')->firstOrFail();
-
-        foreach ([
-            $this->createUser(UserRole::OPERATOR),
-            $this->createUser(UserRole::VIEWER),
-            $this->createUser(UserRole::SUPER_ADMIN, false),
-        ] as $user) {
-            Sanctum::actingAs($user);
-
-            $this->putJson("/api/v1/admin/payment-channels/{$vaBca->id}", [
-                'name' => 'Unauthorized',
-                'sortOrder' => 99,
-            ])->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-
-            $this->putJson("/api/v1/admin/payment-channels/{$vaBca->id}/status", [
-                'isActive' => false,
-            ])->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-        }
-
-        $vaBca->refresh();
-        $this->assertSame('BCA Virtual Account', $vaBca->name);
-        $this->assertTrue($vaBca->is_active);
-    }
-
-    public function test_update_payment_channel_validates_payload_and_returns_404_for_unknown_id(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $vaBca = PaymentChannel::where('code', 'VA_BCA')->firstOrFail();
-
-        $this->putJson("/api/v1/admin/payment-channels/{$vaBca->id}", [
-            'name' => '',
-            'sortOrder' => -5,
-        ])->assertStatus(422)
-            ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
-
-        $this->putJson('/api/v1/admin/payment-channels/00000000-0000-0000-0000-000000000000', [
-            'name' => 'Missing',
-            'sortOrder' => 1,
-        ])->assertStatus(404)
-            ->assertJsonPath('errorCode', 'NOT_FOUND');
-
-        $this->putJson('/api/v1/admin/payment-channels/00000000-0000-0000-0000-000000000000/status', [
+        $this->putJson("/api/v1/admin/payment-channels/{$vaBca->id}/status", [
             'isActive' => false,
-        ])->assertStatus(404)
-            ->assertJsonPath('errorCode', 'NOT_FOUND');
-    }
-
-    public function test_payment_channels_do_not_expose_post_or_delete_endpoints(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $vaBca = PaymentChannel::where('code', 'VA_BCA')->firstOrFail();
+        ])->assertStatus(404);
 
         $this->postJson('/api/v1/admin/payment-channels', [
             'code' => 'VA_NEW',
@@ -227,7 +141,6 @@ class PaymentChannelAdminApiTest extends TestCase
             ->assertJsonPath('errorCode', 'METHOD_NOT_ALLOWED');
 
         $this->deleteJson("/api/v1/admin/payment-channels/{$vaBca->id}")
-            ->assertStatus(405)
-            ->assertJsonPath('errorCode', 'METHOD_NOT_ALLOWED');
+            ->assertStatus(404);
     }
 }

@@ -39,18 +39,39 @@ class VendorDatabaseSeeder extends Seeder
         }
 
         $simulatorVendor = Vendor::where('code', VendorCode::SIMULATOR->value)->firstOrFail();
+        $e2payVendor = Vendor::where('code', VendorCode::E2PAY_FIUU->value)->firstOrFail();
 
-        VendorAccount::firstOrCreate(
+        $accounts = [
             [
+                'code' => 'simulator_sandbox',
                 'vendor_id' => $simulatorVendor->id,
                 'name' => 'SIG Pay Simulator Default',
                 'environment' => VendorEnvironment::SANDBOX->value,
             ],
             [
-                'credentials' => [],
-                'is_active' => true,
+                'code' => 'e2pay_sandbox',
+                'vendor_id' => $e2payVendor->id,
+                'name' => 'E2Pay / Fiuu Sandbox',
+                'environment' => VendorEnvironment::SANDBOX->value,
             ],
-        );
+            [
+                'code' => 'e2pay_production',
+                'vendor_id' => $e2payVendor->id,
+                'name' => 'E2Pay / Fiuu Production',
+                'environment' => VendorEnvironment::PRODUCTION->value,
+            ],
+        ];
+
+        foreach ($accounts as $account) {
+            VendorAccount::updateOrCreate(
+                ['code' => $account['code']],
+                [
+                    'vendor_id' => $account['vendor_id'],
+                    'name' => $account['name'],
+                    'environment' => $account['environment'],
+                ],
+            );
+        }
 
         $paymentMethods = [
             ['code' => 'VA', 'name' => 'Virtual Account', 'sort_order' => 1],

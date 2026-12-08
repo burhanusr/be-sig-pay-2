@@ -108,101 +108,20 @@ class PaymentMethodAdminApiTest extends TestCase
             ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
     }
 
-    public function test_super_admin_can_update_payment_method_name_and_sort_order_while_code_remains_immutable(): void
+    public function test_payment_methods_are_read_only(): void
     {
         Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
 
         $va = PaymentMethod::where('code', 'VA')->firstOrFail();
 
         $this->putJson("/api/v1/admin/payment-methods/{$va->id}", [
-            'code' => 'HACKED_CODE',
             'name' => 'Bank Transfer (VA)',
             'sortOrder' => 10,
-        ])->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $va->id)
-            ->assertJsonPath('data.code', 'VA')
-            ->assertJsonPath('data.name', 'Bank Transfer (VA)')
-            ->assertJsonPath('data.sortOrder', 10);
+        ])->assertStatus(404);
 
-        $va->refresh();
-        $this->assertSame('VA', $va->code);
-        $this->assertSame('Bank Transfer (VA)', $va->name);
-        $this->assertSame(10, $va->sort_order);
-    }
-
-    public function test_super_admin_can_toggle_payment_method_status(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $card = PaymentMethod::where('code', 'CARD')->firstOrFail();
-
-        $this->putJson("/api/v1/admin/payment-methods/{$card->id}/status", ['isActive' => false])
-            ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $card->id)
-            ->assertJsonPath('data.isActive', false);
-
-        $this->assertFalse($card->fresh()->is_active);
-    }
-
-    public function test_operator_viewer_and_inactive_user_cannot_update_payment_method_or_status(): void
-    {
-        $va = PaymentMethod::where('code', 'VA')->firstOrFail();
-
-        foreach ([
-            $this->createUser(UserRole::OPERATOR),
-            $this->createUser(UserRole::VIEWER),
-            $this->createUser(UserRole::SUPER_ADMIN, false),
-        ] as $user) {
-            Sanctum::actingAs($user);
-
-            $this->putJson("/api/v1/admin/payment-methods/{$va->id}", [
-                'name' => 'Unauthorized',
-                'sortOrder' => 99,
-            ])->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-
-            $this->putJson("/api/v1/admin/payment-methods/{$va->id}/status", [
-                'isActive' => false,
-            ])->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-        }
-
-        $va->refresh();
-        $this->assertSame('Virtual Account', $va->name);
-        $this->assertTrue($va->is_active);
-    }
-
-    public function test_update_payment_method_validates_payload_and_returns_404_for_unknown_id(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $va = PaymentMethod::where('code', 'VA')->firstOrFail();
-
-        $this->putJson("/api/v1/admin/payment-methods/{$va->id}", [
-            'name' => '',
-            'sortOrder' => -1,
-        ])->assertStatus(422)
-            ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
-
-        $this->putJson('/api/v1/admin/payment-methods/00000000-0000-0000-0000-000000000000', [
-            'name' => 'Missing',
-            'sortOrder' => 1,
-        ])->assertStatus(404)
-            ->assertJsonPath('errorCode', 'NOT_FOUND');
-
-        $this->putJson('/api/v1/admin/payment-methods/00000000-0000-0000-0000-000000000000/status', [
+        $this->putJson("/api/v1/admin/payment-methods/{$va->id}/status", [
             'isActive' => false,
-        ])->assertStatus(404)
-            ->assertJsonPath('errorCode', 'NOT_FOUND');
-    }
-
-    public function test_payment_methods_do_not_expose_post_or_delete_endpoints(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $va = PaymentMethod::where('code', 'VA')->firstOrFail();
+        ])->assertStatus(404);
 
         $this->postJson('/api/v1/admin/payment-methods', [
             'code' => 'CRYPTO',
@@ -211,7 +130,6 @@ class PaymentMethodAdminApiTest extends TestCase
             ->assertJsonPath('errorCode', 'METHOD_NOT_ALLOWED');
 
         $this->deleteJson("/api/v1/admin/payment-methods/{$va->id}")
-            ->assertStatus(405)
-            ->assertJsonPath('errorCode', 'METHOD_NOT_ALLOWED');
+            ->assertStatus(404);
     }
 }

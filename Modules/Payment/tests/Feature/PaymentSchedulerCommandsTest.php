@@ -57,17 +57,22 @@ class PaymentSchedulerCommandsTest extends TestCase
         $this->simChannel = VendorChannel::query()->where('vendor_id', $this->simAccount->vendor_id)->firstOrFail();
 
         $fiuuVendor = Vendor::query()->where('code', 'e2pay_fiuu')->firstOrFail();
-        $this->fiuuAccount = VendorAccount::create([
-            'vendor_id' => $fiuuVendor->id,
-            'tenant_id' => $this->tenant->id,
-            'name' => 'Fiuu Account',
-            'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => [
-                'merchantId' => 'fiuu_merchant',
-                'verifyKey' => 'fiuu_verify_key',
-                'secretKey' => 'fiuu_secret_key',
+        $this->fiuuAccount = VendorAccount::updateOrCreate(
+            ['code' => 'e2pay_sandbox'],
+            [
+                'vendor_id' => $fiuuVendor->id,
+                'name' => 'Fiuu Account',
+                'environment' => VendorEnvironment::SANDBOX,
+                'credentials' => [],
+                'is_active' => true,
             ],
-            'is_active' => true,
+        );
+        config([
+            'vendor.accounts.e2pay_sandbox' => [
+                'merchant_id' => 'fiuu_merchant',
+                'verify_key' => 'fiuu_verify_key',
+                'secret_key' => 'fiuu_secret_key',
+            ],
         ]);
         $this->fiuuChannel = VendorChannel::query()->where('vendor_id', $fiuuVendor->id)->firstOrFail();
     }

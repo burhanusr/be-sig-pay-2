@@ -212,23 +212,13 @@ Seluruh endpoint `GET` koleksi mendukung query pagination standar (`page`, `perP
 | **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}` | `tenants.manage` | Partial update `name`, `sandboxVendorAccountId`, `prodVendorAccountId`, `sandboxWebhookUrl`, `prodWebhookUrl`, `sandboxDefaultRedirectUrl`, `prodDefaultRedirectUrl` (`appId` immutable; `isActive` eksklusif di `/{id}/status`). |
 | **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}/status` | `tenants.manage` | Payload `{ "isActive": true \| false }`. |
 | **Tenant** | `POST` | `/api/v1/admin/tenants/{id}/rotate-keys` | `tenants.manage` | Payload `{ "environment": "sandbox" \| "production" }`; immediate revocation atomik, mengembalikan `{ id, appId, environment, apiKey, secretKey, rotatedAt }` sekali saja. |
-| **Vendor** | `GET` | `/api/v1/admin/vendors` | `vendors.view` | Daftar master `Vendor` (`simulator`, `e2pay_fiuu`, dst.). |
-| **Vendor** | `GET` | `/api/v1/admin/vendors/{id}` | `vendors.view` | Detail `Vendor` beserta ringkasan akun & `VendorChannel`. |
-| **Vendor** | `PUT` | `/api/v1/admin/vendors/{id}/status` | `vendors.manage` | Global kill-switch `Vendor` (`{ "isActive": boolean }`). |
-| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts` | `vendors.view` | Daftar `VendorAccount` tanpa menampilkan nilai `credentials` (hanya `configuredCredentialKeys`). |
-| **Vendor** | `POST` | `/api/v1/admin/vendor-accounts` | `vendors.manage` | Tambah `VendorAccount` (terenkripsi di DB; validasi kredensial ketat per vendor; `simulator` khusus `sandbox`). |
-| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts/{id}` | `vendors.view` | Detail `VendorAccount` tanpa nilai `credentials` (hanya `configuredCredentialKeys`). |
-| **Vendor** | `PUT` | `/api/v1/admin/vendor-accounts/{id}` | `vendors.manage` | Update `name`, `credentials` (partial merge), & `isActive` (`vendorId` & `environment` immutable). |
-| **Vendor** | `PUT` | `/api/v1/admin/vendor-accounts/{id}/status` | `vendors.manage` | Payload `{ "isActive": true \| false }`. |
-| **Vendor** | `GET` | `/api/v1/admin/payment-methods` | `vendors.view` | Daftar grup `PaymentMethod` (`VA`, `QRIS`, `EWALLET`, dst.) terurut `sortOrder`. |
-| **Vendor** | `PUT` | `/api/v1/admin/payment-methods/{id}` | `vendors.manage` | Update display `name` & `sortOrder` grup `PaymentMethod`. |
-| **Vendor** | `PUT` | `/api/v1/admin/payment-methods/{id}/status` | `vendors.manage` | Aktif/nonaktifkan 1 grup `PaymentMethod` (`{ "isActive": boolean }`). |
-| **Vendor** | `GET` | `/api/v1/admin/payment-channels` | `vendors.view` | Daftar katalog `PaymentChannel` (`VA_BCA`, `QRIS`, dst.) beserta mapping `VendorChannel`. |
-| **Vendor** | `PUT` | `/api/v1/admin/payment-channels/{id}` | `vendors.manage` | Update display `name` & `sortOrder` `PaymentChannel`. |
-| **Vendor** | `PUT` | `/api/v1/admin/payment-channels/{id}/status` | `vendors.manage` | Aktif/nonaktifkan `PaymentChannel` secara global (`{ "isActive": boolean }`). |
-| **Vendor** | `GET` | `/api/v1/admin/vendor-channels` | `vendors.view` | Daftar pemetaan `VendorChannel` (filter `vendorId`, `paymentChannelId`, `isActive`). |
-| **Vendor** | `PUT` | `/api/v1/admin/vendor-channels/{id}` | `vendors.manage` | Update `minAmount`, `maxAmount`, `defaultExpiryMinutes`, `supportsCancel`. |
-| **Vendor** | `PUT` | `/api/v1/admin/vendor-channels/{id}/status` | `vendors.manage` | Aktif/nonaktifkan `VendorChannel` per vendor (`{ "isActive": boolean }`). |
+| **Vendor** | `GET` | `/api/v1/admin/vendors` | `vendors.view` | Read-only: daftar master `Vendor` (`simulator`, `e2pay_fiuu`, dst.). |
+| **Vendor** | `GET` | `/api/v1/admin/vendors/{id}` | `vendors.view` | Read-only: detail `Vendor` beserta ringkasan akun & `VendorChannel`. |
+| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts` | `vendors.view` | Read-only (lihat ADR 0005): daftar `VendorAccount` hasil seeder/server (`id`, `vendorId`, `code`, `name`, `environment`; tanpa `isActive` atau metadata kredensial). |
+| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts/{id}` | `vendors.view` | Read-only (lihat ADR 0005): detail `VendorAccount` (`id`, `vendorId`, `code`, `name`, `environment`). |
+| **Vendor** | `GET` | `/api/v1/admin/payment-methods` | `vendors.view` | Read-only: daftar grup `PaymentMethod` (`VA`, `QRIS`, `EWALLET`, dst.) terurut `sortOrder`. |
+| **Vendor** | `GET` | `/api/v1/admin/payment-channels` | `vendors.view` | Read-only: daftar katalog `PaymentChannel` (`VA_BCA`, `QRIS`, dst.) beserta mapping `VendorChannel`. |
+| **Vendor** | `GET` | `/api/v1/admin/vendor-channels` | `vendors.view` | Read-only: daftar pemetaan `VendorChannel` (filter `vendorId`, `paymentChannelId`, `isActive`). |
 | **Payment** | `GET` | `/api/v1/admin/payments` | `payments.view` | Filter: `tenantId`, `environment`, `status`, `anomalyFlag` (`DUPLICATE_PAYMENT` \| `LATE_PAYMENT`), `search` (`referenceId`/`externalOrderId`). |
 | **Payment** | `GET` | `/api/v1/admin/payments/{id}` | `payments.view` | Detail `Payment` beserta daftar `attempts` & ringkasan `webhookDeliveries`. |
 | **Payment** | `POST` | `/api/v1/admin/payments/demo` | `payments.create_demo` | Membuat payment uji coba di mode sandbox untuk testing checkout. |

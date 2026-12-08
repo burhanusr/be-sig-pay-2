@@ -115,102 +115,30 @@ class VendorChannelAdminApiTest extends TestCase
             ->assertJsonPath('data.data.0.vendorChannelCode', 'E2PAY_ALFAMART');
     }
 
-    public function test_super_admin_can_update_operational_fields_while_identifiers_remain_immutable(): void
+    public function test_vendor_channels_are_read_only(): void
     {
         Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
 
-        $e2pay = Vendor::where('code', VendorCode::E2PAY_FIUU->value)->firstOrFail();
-        $simulator = Vendor::where('code', VendorCode::SIMULATOR->value)->firstOrFail();
-        $vaBca = PaymentChannel::where('code', 'VA_BCA')->firstOrFail();
-        $qris = PaymentChannel::where('code', 'QRIS')->firstOrFail();
-
-        $vendorChannel = VendorChannel::where('vendor_id', $e2pay->id)
-            ->where('payment_channel_id', $vaBca->id)
-            ->firstOrFail();
+        $vendorChannel = VendorChannel::firstOrFail();
 
         $this->putJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}", [
-            'vendorId' => $simulator->id,
-            'paymentChannelId' => $qris->id,
-            'vendorChannelCode' => 'HACKED_CODE',
             'minAmount' => 25000,
             'maxAmount' => 50000000,
             'defaultExpiryMinutes' => 720,
             'supportsCancel' => true,
-        ])
-            ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.vendorId', $e2pay->id)
-            ->assertJsonPath('data.paymentChannelId', $vaBca->id)
-            ->assertJsonPath('data.vendorChannelCode', 'E2PAY_BCA_VA')
-            ->assertJsonPath('data.minAmount', 25000)
-            ->assertJsonPath('data.maxAmount', 50000000)
-            ->assertJsonPath('data.defaultExpiryMinutes', 720)
-            ->assertJsonPath('data.supportsCancel', true);
-    }
-
-    public function test_update_vendor_channel_validates_max_amount_gte_min_amount(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $vendorChannel = VendorChannel::firstOrFail();
-
-        $this->putJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}", [
-            'minAmount' => 50000,
-            'maxAmount' => 10000,
-            'defaultExpiryMinutes' => 60,
-            'supportsCancel' => false,
-        ])
-            ->assertStatus(422)
-            ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
-
-        $this->putJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}", [
-            'minAmount' => 50000,
-            'maxAmount' => null,
-            'defaultExpiryMinutes' => 60,
-            'supportsCancel' => false,
-        ])
-            ->assertOk()
-            ->assertJsonPath('data.minAmount', 50000)
-            ->assertJsonPath('data.maxAmount', null);
-    }
-
-    public function test_super_admin_can_toggle_vendor_channel_status(): void
-    {
-        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
-
-        $vendorChannel = VendorChannel::where('is_active', true)->firstOrFail();
+        ])->assertStatus(404);
 
         $this->putJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}/status", [
             'isActive' => false,
-        ])
-            ->assertOk()
-            ->assertJsonPath('data.isActive', false);
+        ])->assertStatus(404);
 
-        $this->assertFalse($vendorChannel->fresh()->is_active);
-    }
+        $this->postJson('/api/v1/admin/vendor-channels', [
+            'vendorChannelCode' => 'NEW_CHANNEL',
+        ])->assertStatus(405)
+            ->assertJsonPath('errorCode', 'METHOD_NOT_ALLOWED');
 
-    public function test_operator_and_viewer_cannot_mutate_vendor_channels(): void
-    {
-        $vendorChannel = VendorChannel::firstOrFail();
-
-        foreach ([UserRole::OPERATOR, UserRole::VIEWER] as $role) {
-            Sanctum::actingAs($this->createUser($role));
-
-            $this->putJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}", [
-                'minAmount' => 10000,
-                'maxAmount' => 100000,
-                'defaultExpiryMinutes' => 60,
-                'supportsCancel' => false,
-            ])
-                ->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-
-            $this->putJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}/status", [
-                'isActive' => false,
-            ])
-                ->assertStatus(403)
-                ->assertJsonPath('errorCode', 'FORBIDDEN');
-        }
+        $this->deleteJson("/api/v1/admin/vendor-channels/{$vendorChannel->id}")
+            ->assertStatus(404);
     }
 
     public function test_payment_channels_index_includes_vendor_channel_summaries(): void

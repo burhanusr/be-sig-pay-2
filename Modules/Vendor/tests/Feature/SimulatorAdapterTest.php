@@ -2,6 +2,7 @@
 
 namespace Modules\Vendor\Tests\Feature;
 
+use App\Exceptions\BusinessException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Modules\Vendor\Adapters\SimulatorAdapter;
@@ -176,10 +177,7 @@ class SimulatorAdapterTest extends TestCase
     public function test_verify_and_parse_callback_succeeds_with_valid_hmac_signature_and_acknowledge_is_noop(): void
     {
         $webhookSecret = 'sim-secret-key-123';
-        $this->simulatorAccount->update([
-            'credentials' => ['webhookSecret' => $webhookSecret],
-        ]);
-        $this->simulatorAccount->refresh();
+        config(['vendor.accounts.simulator_sandbox.webhook_secret' => $webhookSecret]);
 
         $payload = [
             'vendorOrderId' => 'SIM-ORD-3001',
@@ -223,24 +221,33 @@ class SimulatorAdapterTest extends TestCase
         ];
         $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
 
-        // Case 1: missing webhookSecret on account
-        $this->simulatorAccount->update(['credentials' => []]);
-        $this->simulatorAccount->refresh();
+        // Case 1: missing webhook_secret in config
+        config(['vendor.accounts.simulator_sandbox' => []]);
         $missingSecretInput = new VendorCallbackInput(
             headers: ['X-Simulator-Signature' => hash_hmac('sha256', $rawBody, '')],
             rawBody: $rawBody,
             payload: $payload,
         );
-        $this->assertFalse($this->adapter->verifyAndParseCallback($this->simulatorAccount, $missingSecretInput)->signatureValid);
+        try {
+            $this->adapter->verifyAndParseCallback($this->simulatorAccount, $missingSecretInput);
+            $this->fail('Expected BusinessException for missing webhook_secret.');
+        } catch (BusinessException $exception) {
+            $this->assertSame(503, $exception->status);
+            $this->assertSame('VENDOR_CREDENTIALS_NOT_CONFIGURED', $exception->errorCode);
+        }
 
-        // Case 2: empty webhookSecret on account
-        $this->simulatorAccount->update(['credentials' => ['webhookSecret' => '']]);
-        $this->simulatorAccount->refresh();
-        $this->assertFalse($this->adapter->verifyAndParseCallback($this->simulatorAccount, $missingSecretInput)->signatureValid);
+        // Case 2: empty webhook_secret in config
+        config(['vendor.accounts.simulator_sandbox.webhook_secret' => '']);
+        try {
+            $this->adapter->verifyAndParseCallback($this->simulatorAccount, $missingSecretInput);
+            $this->fail('Expected BusinessException for empty webhook_secret.');
+        } catch (BusinessException $exception) {
+            $this->assertSame(503, $exception->status);
+            $this->assertSame('VENDOR_CREDENTIALS_NOT_CONFIGURED', $exception->errorCode);
+        }
 
         // Case 3: mismatched signature
-        $this->simulatorAccount->update(['credentials' => ['webhookSecret' => 'real-secret']]);
-        $this->simulatorAccount->refresh();
+        config(['vendor.accounts.simulator_sandbox.webhook_secret' => 'real-secret']);
         $wrongSignatureInput = new VendorCallbackInput(
             headers: ['X-Simulator-Signature' => 'invalid-signature'],
             rawBody: $rawBody,
@@ -260,9 +267,7 @@ class SimulatorAdapterTest extends TestCase
     public function test_callback_check_status_and_cancel_still_succeed_when_all_five_levels_are_deactivated(): void
     {
         $webhookSecret = 'resilient-secret-key';
-        $this->simulatorAccount->update([
-            'credentials' => ['webhookSecret' => $webhookSecret],
-        ]);
+        config(['vendor.accounts.simulator_sandbox.webhook_secret' => $webhookSecret]);
 
         // Deactivate all five levels
         $this->simulatorAccount->vendor->update(['is_active' => false]);

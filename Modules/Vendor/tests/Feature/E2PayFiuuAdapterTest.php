@@ -39,17 +39,15 @@ class E2PayFiuuAdapterTest extends TestCase
 
         $this->seed(VendorDatabaseSeeder::class);
         $this->e2payVendor = Vendor::where('code', VendorCode::E2PAY_FIUU)->firstOrFail();
-        $this->sandboxAccount = VendorAccount::create([
-            'vendor_id' => $this->e2payVendor->id,
-            'name' => 'E2Pay Sandbox Test Account',
-            'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => [
-                'merchantId' => 'SB_TEST_MID',
-                'verifyKey' => 'test_verify_key_123',
-                'secretKey' => 'test_secret_key_456',
+        $this->sandboxAccount = VendorAccount::where('code', 'e2pay_sandbox')->firstOrFail()->load('vendor');
+
+        config([
+            'vendor.accounts.e2pay_sandbox' => [
+                'merchant_id' => 'SB_TEST_MID',
+                'verify_key' => 'test_verify_key_123',
+                'secret_key' => 'test_secret_key_456',
             ],
-            'is_active' => true,
-        ])->load('vendor');
+        ]);
     }
 
     public function test_vendor_service_resolves_e2pay_fiuu_adapter(): void
@@ -187,7 +185,7 @@ class E2PayFiuuAdapterTest extends TestCase
 
             return $request->url() === 'https://sandbox-payment.fiuu.com/RMS/API/Direct/1.4.0/index.php'
                 && $request->isForm()
-                && $request->header('User-Agent')[0] === config('vendor.e2pay_fiuu.user_agent')
+                && $request->header('User-Agent')[0] === 'curl'
                 && $request['MerchantID'] === 'SB_TEST_MID'
                 && $request['TxnChannel'] === 'E2PAY_BCA_VA'
                 && $request['TxnAmount'] === '150000.00'
@@ -212,16 +210,21 @@ class E2PayFiuuAdapterTest extends TestCase
     {
         $customAccount = VendorAccount::create([
             'vendor_id' => $this->e2payVendor->id,
+            'code' => 'e2pay_custom_test',
             'name' => 'E2Pay Custom Host Account',
             'environment' => VendorEnvironment::PRODUCTION,
-            'credentials' => [
-                'merchantId' => 'PROD_MID',
-                'verifyKey' => 'prod_verify_key',
-                'secretKey' => 'prod_secret_key',
-                'baseUrl' => 'https://custom-fiuu.internal.siglab.co.id/',
-            ],
+            'credentials' => [],
             'is_active' => true,
         ])->load('vendor');
+
+        config([
+            'vendor.accounts.e2pay_custom_test' => [
+                'merchant_id' => 'PROD_MID',
+                'verify_key' => 'prod_verify_key',
+                'secret_key' => 'prod_secret_key',
+                'payment_base_url' => 'https://custom-fiuu.internal.siglab.co.id/',
+            ],
+        ]);
 
         Http::fake([
             'https://custom-fiuu.internal.siglab.co.id/RMS/API/Direct/1.4.0/index.php' => Http::response([
@@ -699,12 +702,25 @@ class E2PayFiuuAdapterTest extends TestCase
         // Missing secretKey on account fails closed
         $noSecretAccount = VendorAccount::create([
             'vendor_id' => $this->e2payVendor->id,
+            'code' => 'e2pay_no_secret_test',
             'name' => 'E2Pay Missing Secret',
             'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => ['merchantId' => 'SB_TEST_MID', 'verifyKey' => 'v'],
+            'credentials' => [],
             'is_active' => true,
         ]);
-        $this->assertFalse($adapter->verifyAndParseCallback($noSecretAccount, $input)->signatureValid);
+        config([
+            'vendor.accounts.e2pay_no_secret_test' => [
+                'merchant_id' => 'SB_TEST_MID',
+                'verify_key' => 'v',
+            ],
+        ]);
+        try {
+            $adapter->verifyAndParseCallback($noSecretAccount, $input);
+            $this->fail('Expected BusinessException for missing secret_key.');
+        } catch (BusinessException $exception) {
+            $this->assertSame(503, $exception->status);
+            $this->assertSame('VENDOR_CREDENTIALS_NOT_CONFIGURED', $exception->errorCode);
+        }
 
         // Transport failure during acknowledgeCallback never throws
         Http::fake(fn () => throw new ConnectionException('IPN timeout'));
@@ -799,33 +815,34 @@ class E2PayFiuuAdapterTest extends TestCase
         $sbResult = $adapter->charge($this->sandboxAccount, $vaChannel, $request);
         $this->assertSame('TXN-SB-1', $sbResult->vendorReferenceId);
 
-        $prodAccount = VendorAccount::create([
-            'vendor_id' => $this->e2payVendor->id,
-            'name' => 'E2Pay Prod Test Account',
-            'environment' => VendorEnvironment::PRODUCTION,
-            'credentials' => [
-                'merchantId' => 'PROD_MID',
-                'verifyKey' => 'prod_verify_key',
-                'secretKey' => 'prod_secret_key',
+        $prodAccount = VendorAccount::where('code', 'e2pay_production')->firstOrFail()->load('vendor');
+        config([
+            'vendor.accounts.e2pay_production' => [
+                'merchant_id' => 'PROD_MID',
+                'verify_key' => 'prod_verify_key',
+                'secret_key' => 'prod_secret_key',
             ],
-            'is_active' => true,
-        ])->load('vendor');
+        ]);
 
         $prodResult = $adapter->charge($prodAccount, $vaChannel, $request);
         $this->assertSame('TXN-PROD-1', $prodResult->vendorReferenceId);
 
         $overrideAccount = VendorAccount::create([
             'vendor_id' => $this->e2payVendor->id,
+            'code' => 'e2pay_override_test',
             'name' => 'E2Pay Override Account',
             'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => [
-                'merchantId' => 'SB_OVR_MID',
-                'verifyKey' => 'ovr_verify_key',
-                'secretKey' => 'ovr_secret_key',
-                'paymentBaseUrl' => 'https://pg-sandbox.e2pay.co.id/',
-            ],
+            'credentials' => [],
             'is_active' => true,
         ])->load('vendor');
+        config([
+            'vendor.accounts.e2pay_override_test' => [
+                'merchant_id' => 'SB_OVR_MID',
+                'verify_key' => 'ovr_verify_key',
+                'secret_key' => 'ovr_secret_key',
+                'payment_base_url' => 'https://pg-sandbox.e2pay.co.id/',
+            ],
+        ]);
 
         $overrideResult = $adapter->charge($overrideAccount, $vaChannel, $request);
         $this->assertSame('TXN-OVR-1', $overrideResult->vendorReferenceId);
@@ -896,16 +913,20 @@ class E2PayFiuuAdapterTest extends TestCase
 
         $extendedAccount = VendorAccount::create([
             'vendor_id' => $this->e2payVendor->id,
+            'code' => 'e2pay_extended_test',
             'name' => 'E2Pay Extended Vcode Account',
             'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => [
-                'merchantId' => 'SB_EXT_MID',
-                'verifyKey' => 'ext_verify_key',
-                'secretKey' => 'ext_secret_key',
-                'extendedVcode' => true,
-            ],
+            'credentials' => [],
             'is_active' => true,
         ])->load('vendor');
+        config([
+            'vendor.accounts.e2pay_extended_test' => [
+                'merchant_id' => 'SB_EXT_MID',
+                'verify_key' => 'ext_verify_key',
+                'secret_key' => 'ext_secret_key',
+                'extended_vcode' => true,
+            ],
+        ]);
 
         $extendedResult = $adapter->charge($extendedAccount, $ccChannel, $request);
         $this->assertSame(
@@ -1018,16 +1039,21 @@ class E2PayFiuuAdapterTest extends TestCase
 
     private function makeApiAccount(): VendorAccount
     {
+        $code = 'e2pay_fiuu_api_'.uniqid();
+        config([
+            "vendor.accounts.{$code}" => [
+                'merchant_id' => 'SB_TEST_MID',
+                'verify_key' => 'test_verify_key_123',
+                'secret_key' => 'test_secret_key_456',
+            ],
+        ]);
+
         return VendorAccount::create([
             'vendor_id' => $this->e2payVendor->id,
-            'code' => 'e2pay_fiuu_api_'.uniqid(),
+            'code' => $code,
             'name' => 'E2Pay Fiuu API Test Account',
             'environment' => 'sandbox',
-            'credentials' => [
-                'merchantId' => 'SB_TEST_MID',
-                'verifyKey' => 'test_verify_key_123',
-                'secretKey' => 'test_secret_key_456',
-            ],
+            'credentials' => [],
             'is_active' => true,
         ]);
     }

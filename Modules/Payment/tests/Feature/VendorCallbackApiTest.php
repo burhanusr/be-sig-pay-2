@@ -46,25 +46,26 @@ class VendorCallbackApiTest extends TestCase
             ->whereHas('vendor', fn ($q) => $q->where('code', 'simulator'))
             ->firstOrFail();
 
-        $this->simAccount->update([
-            'credentials' => array_merge(
-                is_array($this->simAccount->credentials) ? $this->simAccount->credentials : [],
-                ['webhookSecret' => 'sim_webhook_secret'],
-            ),
-        ]);
+        config(['vendor.accounts.simulator_sandbox.webhook_secret' => 'sim_webhook_secret']);
 
         $fiuuVendor = Vendor::query()->where('code', 'e2pay_fiuu')->firstOrFail();
 
-        $this->fiuuAccount = VendorAccount::create([
-            'vendor_id' => $fiuuVendor->id,
-            'name' => 'Fiuu Sandbox',
-            'environment' => VendorEnvironment::SANDBOX,
-            'credentials' => [
-                'merchantId' => 'TEST_MERCHANT',
-                'verifyKey' => 'verify_key_123',
-                'secretKey' => 'secret_key_123',
+        $this->fiuuAccount = VendorAccount::updateOrCreate(
+            ['code' => 'e2pay_sandbox'],
+            [
+                'vendor_id' => $fiuuVendor->id,
+                'name' => 'Fiuu Sandbox',
+                'environment' => VendorEnvironment::SANDBOX,
+                'credentials' => [],
+                'is_active' => true,
             ],
-            'is_active' => true,
+        );
+        config([
+            'vendor.accounts.e2pay_sandbox' => [
+                'merchant_id' => 'TEST_MERCHANT',
+                'verify_key' => 'verify_key_123',
+                'secret_key' => 'secret_key_123',
+            ],
         ]);
 
         $this->simChannel = VendorChannel::query()

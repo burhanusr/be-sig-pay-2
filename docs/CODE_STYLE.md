@@ -132,7 +132,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
 4. **No HTTP Objects in Services:** Services MUST NEVER accept `Request`, `Response`, or session objects.
 5. **Business Exceptions:** Throw `App\Exceptions\BusinessException` (message, HTTP status, optional `errorCode`) from Services for domain/business rule violations so `ApiExceptionHandler` renders a consistent JSON error envelope.
 6. **Security & Data Hygiene:**
-   - Encrypt sensitive secrets at rest (`secret_key`, `vendor_credentials` via Eloquent `encrypted` / `encrypted:array` casts).
+   - Encrypt **Tenant** `secret_key` columns at rest via Eloquent `encrypted` casts; store **VendorAccount** secrets exclusively in server `.env` variables mapped inside `Modules/Vendor/config/config.php` (never persisted in DB or accepted via HTTP payloads — see ADR 0005).
    - Never accept, log, or persist raw Credit Card PAN or CVV2 anywhere in the backend (credit cards use vendor hosted/redirect pages only).
    - Never log raw API secrets or plaintext credentials.
 
@@ -162,5 +162,5 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
        'updatedAt' => $this->updated_at?->toIso8601String(),
    ];
    ```
-4. **Secret Protection:** General `index()` / `show()` resources MUST NEVER expose decrypted `secret_key` or `vendor_credentials`. Return `secretKey` only in dedicated one-time creation or key-rotation responses (e.g., `TenantCreatedResource`).
+4. **Secret Protection:** General `index()` / `show()` resources MUST NEVER expose decrypted **Tenant** `secret_key` or server-side **VendorAccount** credential values (`VendorAccountResource` exposes only non-secret `code`, `configuredCredentialKeys`, and `credentialsConfigured`). Return `secretKey` only in dedicated one-time creation or key-rotation responses (e.g., `TenantCreatedResource`).
 5. **Pagination Enveloping:** Wrap paginated collections with `Resource::collection($paginator)->response()->getData(true)` inside `response()->success(...)` so native Laravel pagination keys (`current_page`, `per_page`, `total`, `data`, `last_page`) are preserved while items serialize in `camelCase`.

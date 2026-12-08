@@ -70,9 +70,9 @@ class TenantServiceSeamsAndSeederTest extends TestCase
 
         $prodAccount = VendorAccount::create([
             'vendor_id' => $sandboxAccount->vendor_id,
+            'code' => 'midtrans_prod_'.uniqid(),
             'name' => 'Midtrans Prod',
             'environment' => VendorEnvironment::PRODUCTION,
-            'credentials' => ['server_key' => 'SB-Mid-server-test'],
             'is_active' => true,
         ]);
 
@@ -120,17 +120,7 @@ class TenantServiceSeamsAndSeederTest extends TestCase
 
         $service = app(TenantService::class);
 
-        // Inactive account
-        $sandboxAccount->update(['is_active' => false]);
-        try {
-            $service->resolveDefaultVendorAccount($tenant, VendorEnvironment::SANDBOX);
-            $this->fail('Expected BusinessException for inactive account.');
-        } catch (BusinessException $e) {
-            $this->assertSame(422, $e->status);
-        }
-
-        // Reactivate account, deactivate parent vendor
-        $sandboxAccount->update(['is_active' => true]);
+        // Deactivate parent vendor
         $sandboxAccount->vendor->update(['is_active' => false]);
 
         try {

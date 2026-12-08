@@ -177,16 +177,23 @@ class PaymentS2SApiTest extends TestCase
     public function test_create_direct_api_payment_with_e2pay_fiuu_and_fail_fast_rollback(): void
     {
         $fiuuVendor = Vendor::query()->where('code', 'e2pay_fiuu')->firstOrFail();
-        $fiuuAccount = VendorAccount::create([
-            'vendor_id' => $fiuuVendor->id,
-            'environment' => VendorEnvironment::SANDBOX,
-            'name' => 'Fiuu Sandbox Test',
-            'credentials' => [
-                'merchantId' => 'SB_test_merchant',
-                'verifyKey' => 'test_verify_key',
-                'secretKey' => 'test_secret_key',
+        $fiuuAccount = VendorAccount::updateOrCreate(
+            ['code' => 'e2pay_sandbox'],
+            [
+                'vendor_id' => $fiuuVendor->id,
+                'environment' => VendorEnvironment::SANDBOX,
+                'name' => 'Fiuu Sandbox Test',
+                'credentials' => [],
+                'is_active' => true,
             ],
-            'is_active' => true,
+        );
+
+        config([
+            'vendor.accounts.e2pay_sandbox' => [
+                'merchant_id' => 'SB_test_merchant',
+                'verify_key' => 'test_verify_key',
+                'secret_key' => 'test_secret_key',
+            ],
         ]);
 
         $this->tenant->update(['sandbox_vendor_account_id' => $fiuuAccount->id]);

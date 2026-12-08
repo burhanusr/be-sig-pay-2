@@ -4,9 +4,6 @@ namespace Modules\Vendor\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
-use Modules\Vendor\Http\Requests\StoreVendorAccountRequest;
-use Modules\Vendor\Http\Requests\UpdateVendorAccountRequest;
-use Modules\Vendor\Http\Requests\UpdateVendorAccountStatusRequest;
 use Modules\Vendor\Http\Requests\VendorAccountIndexRequest;
 use Modules\Vendor\Http\Resources\VendorAccountResource;
 use Modules\Vendor\Services\VendorService;
@@ -45,63 +42,6 @@ class VendorAccountController extends Controller
         return response()->success(
             new VendorAccountResource($vendorAccount),
             'Vendor account retrieved successfully.'
-        );
-    }
-
-    public function store(StoreVendorAccountRequest $request): JsonResponse
-    {
-        $dto = [
-            'vendorId' => $request->validated('vendorId'),
-            'name' => $request->validated('name'),
-            'environment' => $request->validated('environment'),
-            'credentials' => $request->validated('credentials', []),
-            'isActive' => $request->has('isActive') ? $request->boolean('isActive') : true,
-        ];
-
-        $createdAccount = $this->vendorService->createAccount($dto);
-
-        return response()->success(
-            new VendorAccountResource($createdAccount),
-            'Vendor account created successfully.',
-            201
-        );
-    }
-
-    public function update(UpdateVendorAccountRequest $request, string $id): JsonResponse
-    {
-        $dto = [];
-
-        if ($request->has('name')) {
-            $dto['name'] = $request->validated('name');
-        }
-
-        if ($request->has('credentials')) {
-            $dto['credentials'] = $request->validated('credentials', []);
-        }
-
-        if ($request->has('isActive')) {
-            $dto['isActive'] = $request->boolean('isActive');
-        }
-
-        $updatedAccount = $this->vendorService->updateAccount($id, $dto);
-
-        return response()->success(
-            new VendorAccountResource($updatedAccount),
-            'Vendor account updated successfully.'
-        );
-    }
-
-    public function updateStatus(UpdateVendorAccountStatusRequest $request, string $id): JsonResponse
-    {
-        $dto = [
-            'isActive' => (bool) $request->validated('isActive'),
-        ];
-
-        $updatedAccount = $this->vendorService->updateAccountStatus($id, $dto);
-
-        return response()->success(
-            new VendorAccountResource($updatedAccount),
-            'Vendor account status updated successfully.'
         );
     }
 }
