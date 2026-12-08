@@ -10,6 +10,7 @@ Read the matching document before acting on its branch:
 - **Writing or editing PHP code** → [docs/CODE_STYLE.md](./docs/CODE_STYLE.md) (layering `Route -> Form Request -> Controller -> Service -> Model -> API Resource`, `$dto` pattern, `camelCase`/`snake_case`, UUIDs, security hygiene).
 - **Changing module boundaries, migrations, payment flows, events, or jobs** → [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (module dependency graph, ER schema, state machines, `VendorRoutingService` seam).
 - **Adding or changing endpoints, payloads, HMAC S2S, webhooks, or RBAC permissions** → [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) and update [sig-pay.postman_collection.json](./sig-pay.postman_collection.json) incrementally.
+- **Touching `E2PayFiuuAdapter`, Fiuu callbacks/returns, requery, void, or E2Pay channel mappings** → [docs/vendor/E2PAY.md](./docs/vendor/E2PAY.md) (hosts, exact MD5/HMAC formulas, parameter casing, and protocol gotchas).
 - **Reconsidering `Payment`/`PaymentAttempt` switching or vendor-agnostic routing** → [docs/adr/](./docs/adr/).
 
 ## Always-On Invariants & Gotchas
@@ -19,7 +20,7 @@ Read the matching document before acting on its branch:
 - **SQLite test / MySQL production parity:** Use `HasUuids`, `uuidMorphs` for polymorphic keys, and `string` columns paired with PHP backed Enum casts (avoid MySQL-only `ENUM` columns) so migrations behave identically on SQLite `:memory:` and MySQL.
 - **Config & security guardrails:** Read environment variables exclusively inside `config/*.php` (never call `env()` in `app/` or `Modules/`). Route credit card payments strictly through vendor hosted/redirect pages (never accept, log, or store PAN/CVV). Return `secret_key` only once on creation or key rotation.
 - **Formatting specifics:** Omit `declare(strict_types=1);` in PHP files and keep `!` adjacent to its operand (`!$user`). Note that Laravel Pint's default preset enables `not_operator_with_successor_space`, which conflicts with `!$var` unless overridden in `pint.json`.
-- **Git & local tickets:** Local task tickets live in `docs/tickets/` (gitignored).
+- **Git & local tickets:** NEVER run `git commit` or `git push` without explicit instruction from the user. Local task tickets live in `docs/tickets/` (gitignored).
 
 ## Done Criteria
 

@@ -1,6 +1,6 @@
 # System Architecture — `be-sig-pay-2`
 
-`be-sig-pay-2` adalah pusat payment gateway internal PT Saraswanti Indo Genetech yang menghubungkan seluruh aplikasi internal (**Tenant**) ke berbagai penyedia payment gateway eksternal (**Vendor**: E2Pay/Fiuu, Midtrans, Xendit, MockSandbox) melalui arsitektur **Modular Monolith** di Laravel 13 (`nwidart/laravel-modules`).
+`be-sig-pay-2` adalah pusat payment gateway internal PT Saraswanti Indo Genetech yang menghubungkan seluruh aplikasi internal (**Tenant**) ke berbagai penyedia payment gateway eksternal (**Vendor**: Simulator, E2Pay/Fiuu, dan siap untuk Midtrans/Xendit) melalui arsitektur **Modular Monolith** di Laravel 13 (`nwidart/laravel-modules`).
 
 Dokumen terkait: [GLOSSARY.md](./GLOSSARY.md) · [CODE_STYLE.md](./CODE_STYLE.md) · [API_CONTRACT.md](./API_CONTRACT.md) · [ADR 0001](./adr/0001-separate-payment-and-payment-attempt.md) · [ADR 0002](./adr/0002-vendor-agnostic-methods-and-routing-seam.md)
 
@@ -13,7 +13,7 @@ Sistem dibagi menjadi **5 modul** di bawah `Modules/` dengan arah ketergantungan
 ```mermaid
 flowchart LR
     Auth["Auth<br/>Sanctum, RBAC, SVG CAPTCHA"]
-    Vendor["Vendor<br/>VendorAccount, PaymentMethod, Adapters"]
+    Vendor["Vendor<br/>Vendor, VendorAccount, PaymentMethod, PaymentChannel, VendorChannel, Adapters"]
     Tenant["Tenant<br/>Internal Apps, S2S Keys, Default Vendor"]
     Payment["Payment<br/>Payment, PaymentAttempt, Checkout, Callbacks, Reconciliation"]
     Webhook["Webhook<br/>Outbound WebhookDelivery & Retry Queue"]
@@ -31,8 +31,8 @@ flowchart LR
 |---|---|---|
 | **`Auth`** | Autentikasi admin portal berbasis Laravel Sanctum, SVG CAPTCHA custom, rate limiting login, RBAC (`super_admin`, `operator`, `viewer`), serta kolom kesiapan SSO internal. | `users`, `personal_access_tokens` |
 | **`Tenant`** | Registrasi aplikasi internal SIG, pengelolaan pasangan API key & secret key (terpisah Sandbox & Production), konfigurasi `webhook_url` & `default_redirect_url`, serta pilihan `VendorAccount` default per environment. | `tenants` |
-| **`Vendor`** | Pusat pengelolaan `VendorAccount` (kredensial terenkripsi per Sandbox/Production), katalog kode `PaymentMethod` standar, pemetaan channel aktif per vendor, serta implementasi `VendorAdapterInterface` (`MockSandbox`, `E2Pay`, dan siap untuk `Midtrans`, `Xendit`). | `vendor_accounts`, `payment_methods`, `vendor_payment_methods` |
-| **`Payment`** | Inti alur pembayaran: pembuatan `Payment` (S2S + idempotency), sesi Hosted Checkout, eksekusi `PaymentAttempt` (Direct API & Hosted Checkout), ganti metode bayar (Best-Effort Cancel), pemilihan vendor via `VendorRoutingService`, pencatatan & pemrosesan `VendorCallback`, kedaluwarsa (`expires_at`), pembatalan oleh `Tenant`, dan rekonsiliasi status ke vendor. | `payments`, `payment_attempts`, `vendor_callbacks` |
+| **`Vendor`** | Pusat registry master `Vendor` (global kill-switch), pengelolaan `VendorAccount` (kredensial terenkripsi per Sandbox/Production), katalog 2-tier `PaymentMethod` → `PaymentChannel`, pemetaan `VendorChannel` (kode vendor, batas `min`/`max`, expiry, `supports_cancel`), serta implementasi `VendorAdapterInterface` (`SimulatorAdapter`, `E2PayFiuuAdapter`, dan siap untuk `Midtrans`, `Xendit`). | `vendors`, `vendor_accounts`, `payment_methods`, `payment_channels`, `vendor_channels` |
+| **`Payment`** | Inti alur pembayaran: pembuatan `Payment` (S2S + idempotency), sesi Hosted Checkout, eksekusi `PaymentAttempt` (Direct API & Hosted Checkout), ganti channel bayar (Best-Effort Cancel), pemilihan vendor via `VendorRoutingService`, pencatatan & pemrosesan `VendorCallback`, kedaluwarsa (`expires_at`), pembatalan oleh `Tenant`, dan rekonsiliasi status ke vendor. | `payments`, `payment_attempts`, `vendor_callbacks` |
 | **`Webhook`** | Mendengar event `PaymentStatusChanged`, menandatangani payload HMAC-SHA256, mengirim notifikasi keluar ke `Tenant` via Queue Worker dengan exponential backoff retry (5x) pada 1 record `WebhookDelivery`, dan menyediakan retry manual dari admin. | `webhook_deliveries` |
 
 ### Aturan Batas Modul (Karpathy Guidelines — *Simplicity First*)
@@ -65,7 +65,7 @@ be-sig-pay-2/
     │   └── app/
     │       ├── Contracts/VendorAdapterInterface.php
     │       ├── Adapters/
-    │       │   ├── MockSandboxAdapter.php
+    │       │   ├── SimulatorAdapter.php
     │       │   └── E2PayFiuuAdapter.php
     │       └── Services/VendorService.php
     ├── Payment/
@@ -95,9 +95,12 @@ Seluruh primary key menggunakan UUID (`HasUuids`) dan nama kolom menggunakan `sn
 
 ```mermaid
 erDiagram
+    vendors ||--o{ vendor_accounts : "has"
+    vendors ||--o{ vendor_channels : "supports"
+    payment_methods ||--o{ payment_channels : "groups"
+    payment_channels ||--o{ vendor_channels : "mapped_by"
     vendor_accounts ||--o{ tenants : "sandbox_vendor_account_id / prod_vendor_account_id"
     vendor_accounts ||--o{ payment_attempts : "executes"
-    payment_methods ||--o{ vendor_payment_methods : "mapped_by"
     tenants ||--o{ payments : "owns"
     payments ||--o{ payment_attempts : "has"
     payment_attempts ||--o{ vendor_callbacks : "receives"
@@ -119,10 +122,17 @@ erDiagram
         boolean is_active
     }
 
+    vendors {
+        uuid id PK
+        string code UK "simulator|e2pay_fiuu|..."
+        string name
+        boolean is_active
+    }
+
     vendor_accounts {
         uuid id PK
+        uuid vendor_id FK
         string name
-        string vendor_code "mock_sandbox|e2pay_fiuu|midtrans|xendit"
         string environment "sandbox|production"
         text credentials "encrypted:array"
         boolean is_active
@@ -130,17 +140,28 @@ erDiagram
 
     payment_methods {
         uuid id PK
-        string code UK "VA_BCA|QRIS|CREDIT_CARD|..."
-        string category "VA|QRIS|EWALLET|OTC|CARD|IB|BNPL"
-        string display_name
+        string code UK "VA|QRIS|EWALLET|OTC|CARD|IB|BNPL"
+        string name
+        int sort_order
         boolean is_active
     }
 
-    vendor_payment_methods {
+    payment_channels {
         uuid id PK
-        string vendor_code
         uuid payment_method_id FK
+        string code UK "VA_BCA|QRIS|EWALLET_OVO|CREDIT_CARD|..."
+        string name
+        int sort_order
+        boolean is_active
+    }
+
+    vendor_channels {
+        uuid id PK
+        uuid vendor_id FK
+        uuid payment_channel_id FK
         string vendor_channel_code
+        bigint min_amount
+        bigint max_amount "nullable"
         int default_expiry_minutes
         boolean supports_cancel
         boolean is_active
@@ -172,7 +193,7 @@ erDiagram
         uuid vendor_account_id FK
         string vendor_order_id UK "ATT-ULID"
         string vendor_reference_id "nullable"
-        string payment_method_code
+        string payment_channel_code
         string status "PENDING|PAID|FAILED|EXPIRED|CANCELLED|SUPERSEDED"
         string instruction_type "VA_NUMBER|QR_STRING|PAYMENT_CODE|REDIRECT_URL|FORM_POST"
         json instruction_payload "vendor-agnostic UI data"
@@ -212,6 +233,7 @@ erDiagram
 > [!IMPORTANT]
 > - Uniqueness constraint `(tenant_id, environment, idempotency_key)` pada tabel `payments` mencegah duplikasi tagihan. `idempotency_hash` dipakai untuk mendeteksi konflik payload (HTTP `409 Conflict`).
 > - `vendor_account_id` berada pada `payment_attempts` (bukan dikunci mati di `payments`) untuk mendukung dynamic routing per attempt di masa depan ([ADR 0002](./adr/0002-vendor-agnostic-methods-and-routing-seam.md)).
+> - `vendor_order_id` (`ATT-{ULID}`, 30 karakter) **wajib dijaga `<= 32` karakter** agar kompatibel dengan batas panjang `oID` / `ReferenceNo` pada API rekonsiliasi & pembatalan eksternal (seperti Fiuu `q_by_oid` dan `VoidPendingNonCash`).
 > - `expires_at` pada `payments` dan `payment_attempts` **diatur sepenuhnya oleh SIG Pay** agar selalu sinkron dengan batas waktu yang didukung oleh vendor dan channel terkait.
 
 ---
@@ -228,22 +250,22 @@ sequenceDiagram
     participant Router as VendorRoutingService
     participant Vendor as Payment Vendor
 
-    Tenant->>Payment: POST /api/v1/payments (HMAC + Idempotency-Key, tanpa paymentMethod)
+    Tenant->>Payment: POST /api/v1/payments (HMAC + Idempotency-Key, tanpa paymentChannel)
     Payment-->>Tenant: 201 Created (referenceId, checkoutToken, checkoutUrl, expiresAt)
     Tenant->>Customer: Redirect ke checkoutUrl
 
     Customer->>Payment: GET /api/v1/checkout/{token}
-    Payment->>Router: Resolve VendorAccount & daftar PaymentMethod aktif
-    Payment-->>Customer: Detail Payment + metode bayar tersedia
+    Payment->>Router: Resolve VendorAccount & daftar PaymentChannel aktif
+    Payment-->>Customer: Detail Payment + channel bayar tersedia
 
-    Customer->>Payment: POST /api/v1/checkout/{token}/attempts (paymentMethod: VA_BCA)
+    Customer->>Payment: POST /api/v1/checkout/{token}/attempts (paymentChannel: VA_BCA)
     Payment->>Router: Resolve VendorAccount
     Payment->>Vendor: Charge (vendorOrderId: ATT-001, channel VA BCA)
     Vendor-->>Payment: Nomor VA + expiry
     Payment-->>Customer: Instruksi bayar VA BCA (ATT-001 PENDING)
 
     Note over Customer,Vendor: Customer berubah pikiran, ganti ke QRIS (tanpa batas jumlah ganti)
-    Customer->>Payment: POST /api/v1/checkout/{token}/attempts (paymentMethod: QRIS)
+    Customer->>Payment: POST /api/v1/checkout/{token}/attempts (paymentChannel: QRIS)
     Payment->>Vendor: Best-effort Cancel ATT-001 (jika didukung)
     alt Cancel Vendor Berhasil
         Payment->>Payment: Tandai ATT-001 = CANCELLED
@@ -264,16 +286,17 @@ sequenceDiagram
     participant Router as VendorRoutingService
     participant Vendor as Payment Vendor
 
-    Tenant->>Payment: POST /api/v1/payments (HMAC + Idempotency-Key + paymentMethod: VA_BCA)
+    Tenant->>Payment: POST /api/v1/payments (HMAC + Idempotency-Key + paymentChannel: VA_BCA)
     Payment->>Payment: Buat Payment (PAY-001, PENDING)
-    Payment->>Router: Resolve VendorAccount (context: tenant, env, amount, method, metadata)
+    Payment->>Router: Resolve VendorAccount (context: tenant, env, amount, channel, metadata)
     Payment->>Vendor: Charge (vendorOrderId: ATT-001)
     Vendor-->>Payment: Instruksi bayar + vendorReferenceId + expiry
     Payment-->>Tenant: 201 Created (Payment + activeAttempt beserta instruction)
 ```
 
 > [!NOTE]
-> Khusus **`CREDIT_CARD`**, baik lewat Hosted Checkout maupun Direct API, `instruction_type` selalu berupa **`REDIRECT_URL` atau `FORM_POST`** menuju halaman resmi milik Vendor (hosted 3DS). Backend SIG Pay tidak pernah menerima, memproses, atau menyimpan PAN/CVV kartu kredit.
+> - Khusus **`CREDIT_CARD`**, baik lewat Hosted Checkout maupun Direct API, `instruction_type` selalu berupa **`REDIRECT_URL` atau `FORM_POST`** menuju halaman resmi milik Vendor (hosted 3DS). Backend SIG Pay tidak pernah menerima, memproses, atau menyimpan PAN/CVV kartu kredit.
+> - Karena beberapa vendor (seperti E2Pay/Fiuu) mengarahkan browser customer kembali ke `ReturnURL` menggunakan **HTTP `POST`** (yang akan ditolak `405 Method Not Allowed` bila langsung menuju route SPA frontend statis), `ReturnURL` vendor selalu diarahkan ke endpoint backend SIG Pay (`POST|GET /api/v1/callbacks/vendors/{vendorCode}/return`) yang memverifikasi/mengirim ACK (`treq=1` bila diperlukan) lalu melakukan redirect **HTTP `303 See Other` (`GET`)** ke halaman Hosted Checkout SIG Pay atau `redirect_url` milik **Tenant**.
 
 ### 4.3 Alur C: Vendor Callback & Outbound Webhook Delivery
 
@@ -357,13 +380,13 @@ $vendorAccount = $this->vendorRoutingService->resolve(
     tenant: $tenant,
     environment: $environment,
     amount: $amount,
-    paymentMethodCode: $paymentMethodCode, // nullable saat baru buka Hosted Checkout
-    metadata: $metadata,                   // mis. ['customerTier' => 'platinum']
+    paymentChannelCode: $paymentChannelCode, // nullable saat baru buka Hosted Checkout
+    metadata: $metadata,                     // mis. ['customerTier' => 'platinum']
 );
 ```
 
 - **Fase 1 (Rilis Awal):** Mengembalikan `$tenant->sandboxVendorAccount` atau `$tenant->prodVendorAccount` sesuai environment.
-- **Fase 2 (Jika Tenant Tertentu Butuh Routing Dinamis):** Tambahkan tabel rule opsional per `tenant_id` (kondisi `customerTier`, rentang `amount`, `paymentMethodCode`, prioritas) dan evaluasi di dalam `VendorRoutingService::resolve()` tanpa mengubah controller, `PaymentService`, maupun adapter `Vendor`.
+- **Fase 2 (Jika Tenant Tertentu Butuh Routing Dinamis):** Tambahkan tabel rule opsional per `tenant_id` (kondisi `customerTier`, rentang `amount`, `paymentChannelCode`, prioritas) dan evaluasi di dalam `VendorRoutingService::resolve()` tanpa mengubah controller, `PaymentService`, maupun adapter `Vendor`.
 
 ---
 
@@ -374,7 +397,7 @@ $vendorAccount = $this->vendorRoutingService->resolve(
    - Signature: `hash_hmac('sha256', $canonical, $tenantSecretKey)`
    - Validasi `X-Timestamp` maksimal selisih ±300 detik.
    - Prefix `X-Api-Key` (`pk_sbx_*` vs `pk_live_*`) otomatis menentukan environment (`sandbox` vs `production`) dan kunci rahasia yang dipakai.
-2. **Idempotency Conflict Protection:** Reuse `X-Idempotency-Key` dengan hash payload (`externalOrderId`, `amount`, `currency`, `paymentMethod`) berbeda ditolak dengan HTTP `409 Conflict`.
+2. **Idempotency Conflict Protection:** Reuse `X-Idempotency-Key` dengan hash payload (`externalOrderId`, `amount`, `currency`, `paymentChannel`) berbeda ditolak dengan HTTP `409 Conflict`.
 3. **Anti Cross-Vendor Callback Forgery:** Callback ke `/api/v1/callbacks/vendors/{vendorCode}` wajib memverifikasi bahwa `{vendorCode}` cocok dengan `VendorAccount` milik `PaymentAttempt`, signature valid memakai kredensial terenkripsi milik `VendorAccount` tersebut (tanpa fallback secret hardcoded di production), serta `amount` dan `currency` cocok dengan `Payment`.
 4. **Kredensial & Secret Hygiene:** `secret_key` dan `vendor_credentials` terenkripsi di DB (`encrypted` cast) dan tidak pernah muncul pada endpoint `GET` list/detail.
 5. **Admin Portal Auth:** Laravel Sanctum Bearer token + RBAC (`super_admin`, `operator`, `viewer`) + rate limiting + SVG CAPTCHA custom single-use di Cache. Kolom `auth_provider` dan `sso_subject` disiapkan pada tabel `users` untuk integrasi SSO internal di masa depan.

@@ -71,8 +71,8 @@ Setiap request WAJIB menyertakan header berikut:
   - Key sama + payload identik -> HTTP `200 OK` mengembalikan `Payment` yang sudah ada.
   - Key sama + payload berbeda -> HTTP `409 Conflict`.
 - **Mode:**
-  - Kirim **tanpa** `paymentMethod` -> **Hosted Checkout** (customer memilih metode di `checkoutUrl`).
-  - Kirim **dengan** `paymentMethod` -> **Direct API** (SIG Pay langsung membuat `PaymentAttempt` pertama dan membalas `activeAttempt.instruction`).
+  - Kirim **tanpa** `paymentChannel` -> **Hosted Checkout** (customer memilih channel di `checkoutUrl`).
+  - Kirim **dengan** `paymentChannel` -> **Direct API** (SIG Pay langsung membuat `PaymentAttempt` pertama dan membalas `activeAttempt.instruction`).
 - **Catatan:** `expiresAt` ditentukan otomatis oleh SIG Pay agar sinkron dengan batas waktu vendor.
 
 **Request Body:**
@@ -81,7 +81,7 @@ Setiap request WAJIB menyertakan header berikut:
   "externalOrderId": "INV-LIMS-2026-0001",
   "amount": 500000,
   "currency": "IDR",
-  "paymentMethod": "VA_BCA",
+  "paymentChannel": "VA_BCA",
   "redirectUrl": "https://lims.siglab.co.id/orders/INV-LIMS-2026-0001/done",
   "customer": {
     "name": "Budi Santoso",
@@ -93,7 +93,7 @@ Setiap request WAJIB menyertakan header berikut:
   }
 }
 ```
-*(Field `paymentMethod`, `currency` default `"IDR"`, `redirectUrl`, `customer.phone`, dan `metadata` bersifat opsional.)*
+*(Field `paymentChannel`, `currency` default `"IDR"`, `redirectUrl`, `customer.phone`, dan `metadata` bersifat opsional.)*
 
 **Response (`201 Created` / `200 OK` jika idempotent):**
 ```json
@@ -117,7 +117,7 @@ Setiap request WAJIB menyertakan header berikut:
       "id": "0195...",
       "vendorOrderId": "ATT-01JQ...",
       "vendorCode": "e2pay_fiuu",
-      "paymentMethod": "VA_BCA",
+      "paymentChannel": "VA_BCA",
       "status": "PENDING",
       "instruction": {
         "type": "VA_NUMBER",
@@ -158,7 +158,7 @@ Dikirim oleh modul `Webhook` ke `tenant.webhook_url` saat status `Payment` berub
   "amount": 500000,
   "currency": "IDR",
   "status": "PAID",
-  "paymentMethod": "QRIS",
+  "paymentChannel": "QRIS",
   "paidAt": "2026-12-06T12:15:30Z",
   "timestamp": "2026-12-06T12:15:31Z"
 }
@@ -173,8 +173,8 @@ Rate-limited (`throttle:60,1`), tanpa Bearer token, menggunakan capability `chec
 
 | Method | Endpoint | Deskripsi |
 |---|---|---|
-| `GET` | `/api/v1/checkout/{checkoutToken}` | Detail tagihan (`tenantName`, `amount`, `status`, `expiresAt`, `redirectUrl`, `isSandbox`), `activeAttempt` saat ini, dan daftar `availablePaymentMethods` yang didukung `VendorAccount` terpilih. |
-| `POST` | `/api/v1/checkout/{checkoutToken}/attempts` | Memilih atau mengganti `paymentMethod` (tanpa batas jumlah ganti selama `PENDING`). Payload: `{ "paymentMethod": "QRIS" }`. Melakukan best-effort cancel pada attempt lama lalu membuat `PaymentAttempt` baru. Untuk `CREDIT_CARD`, mengembalikan `instruction.type = "REDIRECT_URL"` atau `"FORM_POST"` (dilarang mengirim PAN/CVV). |
+| `GET` | `/api/v1/checkout/{checkoutToken}` | Detail tagihan (`tenantName`, `amount`, `status`, `expiresAt`, `redirectUrl`, `isSandbox`), `activeAttempt` saat ini, dan daftar `availablePaymentChannels` (dikelompokkan per `PaymentMethod`) yang aktif pada `VendorAccount` terpilih. |
+| `POST` | `/api/v1/checkout/{checkoutToken}/attempts` | Memilih atau mengganti `paymentChannel` (tanpa batas jumlah ganti selama `PENDING`). Payload: `{ "paymentChannel": "QRIS" }`. Melakukan best-effort cancel pada attempt lama lalu membuat `PaymentAttempt` baru. Untuk `CREDIT_CARD`, mengembalikan `instruction.type = "REDIRECT_URL"` atau `"FORM_POST"` (dilarang mengirim PAN/CVV). |
 | `POST` | `/api/v1/checkout/{checkoutToken}/simulate` | Khusus `environment = sandbox`. Payload: `{ "status": "PAID" \| "FAILED" }` untuk simulasi penyelesaian pembayaran di sandbox. |
 
 ---
@@ -183,7 +183,8 @@ Rate-limited (`throttle:60,1`), tanpa Bearer token, menggunakan capability `chec
 
 | Method | Endpoint | Deskripsi |
 |---|---|---|
-| `POST` | `/api/v1/callbacks/vendors/{vendorCode}` | Menerima callback/IPN dari vendor (`e2pay_fiuu`, `mock_sandbox`, dan kelak `midtrans`, `xendit`). Seluruh raw callback dicatat di `vendor_callbacks`, lalu diverifikasi signature, kesesuaian `vendorCode`, dan kecocokan nominal/mata uang sebelum memperbarui `PaymentAttempt` & `Payment`. Format response ACK mengikuti protokol masing-masing vendor (mis. `CBTOKEN:MPSTATOK` untuk Fiuu callback). |
+| `POST` | `/api/v1/callbacks/vendors/{vendorCode}` | Menerima callback/notifikasi S2S dari vendor (`e2pay_fiuu`, `simulator`, dan kelak `midtrans`, `xendit`). Seluruh raw callback dicatat di `vendor_callbacks`, lalu diverifikasi signature, identitas merchant (`domain`), kesesuaian `vendorCode`, dan kecocokan nominal/mata uang sebelum memperbarui `PaymentAttempt` & `Payment`. Format response ACK mengikuti protokol masing-masing vendor (mis. `CBTOKEN:MPSTATOK` pada Fiuu `nbcb=1` atau post-back `treq=1` ke `returnipn` pada Fiuu `nbcb=2`). |
+| `POST` / `GET` | `/api/v1/callbacks/vendors/{vendorCode}/return` | Endpoint pendaratan browser (`ReturnURL`) setelah customer menyelesaikan pembayaran/3DS di halaman vendor (menangani vendor seperti Fiuu yang me-redirect browser via HTTP `POST`, menjalankan post-back `treq=1` bila diperlukan, lalu me-redirect browser dengan HTTP `303 See Other` `GET` ke halaman Hosted Checkout atau `redirectUrl` **Tenant**). |
 
 ---
 
@@ -210,12 +211,23 @@ Seluruh endpoint `GET` koleksi mendukung query pagination standar (`page`, `perP
 | **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}` | `tenants.manage` | Update nama, default `VendorAccount`, `webhookUrl`, `defaultRedirectUrl`. |
 | **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}/status` | `tenants.manage` | Payload `{ "isActive": true \| false }`. |
 | **Tenant** | `POST` | `/api/v1/admin/tenants/{id}/rotate-keys` | `tenants.manage` | Payload `{ "environment": "sandbox" \| "production" }`; mengembalikan pasangan key baru sekali saja. |
-| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts` | `vendors.view` | Daftar `VendorAccount` tanpa menampilkan raw `credentials`. |
-| **Vendor** | `POST` | `/api/v1/admin/vendor-accounts` | `vendors.manage` | Tambah `VendorAccount` (terenkripsi di DB). |
-| **Vendor** | `PUT` | `/api/v1/admin/vendor-accounts/{id}` | `vendors.manage` | Update konfigurasi/kredensial (field credentials yang tidak dikirim tidak menimpa yang lama). |
+| **Vendor** | `GET` | `/api/v1/admin/vendors` | `vendors.view` | Daftar master `Vendor` (`simulator`, `e2pay_fiuu`, dst.). |
+| **Vendor** | `GET` | `/api/v1/admin/vendors/{id}` | `vendors.view` | Detail `Vendor` beserta ringkasan akun & `VendorChannel`. |
+| **Vendor** | `PUT` | `/api/v1/admin/vendors/{id}/status` | `vendors.manage` | Global kill-switch `Vendor` (`{ "isActive": boolean }`). |
+| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts` | `vendors.view` | Daftar `VendorAccount` tanpa menampilkan nilai `credentials` (hanya `configuredCredentialKeys`). |
+| **Vendor** | `POST` | `/api/v1/admin/vendor-accounts` | `vendors.manage` | Tambah `VendorAccount` (terenkripsi di DB; validasi kredensial ketat per vendor; `simulator` khusus `sandbox`). |
+| **Vendor** | `GET` | `/api/v1/admin/vendor-accounts/{id}` | `vendors.view` | Detail `VendorAccount` tanpa nilai `credentials` (hanya `configuredCredentialKeys`). |
+| **Vendor** | `PUT` | `/api/v1/admin/vendor-accounts/{id}` | `vendors.manage` | Update `name`, `credentials` (partial merge), & `isActive` (`vendorId` & `environment` immutable). |
 | **Vendor** | `PUT` | `/api/v1/admin/vendor-accounts/{id}/status` | `vendors.manage` | Payload `{ "isActive": true \| false }`. |
-| **Vendor** | `GET` | `/api/v1/admin/payment-methods` | `vendors.view` | Daftar katalog `PaymentMethod` standar beserta mapping per vendor. |
-| **Vendor** | `PUT` | `/api/v1/admin/payment-methods/{id}/status` | `vendors.manage` | Aktif/nonaktifkan metode bayar (`{ "isActive": boolean }`). |
+| **Vendor** | `GET` | `/api/v1/admin/payment-methods` | `vendors.view` | Daftar grup `PaymentMethod` (`VA`, `QRIS`, `EWALLET`, dst.) terurut `sortOrder`. |
+| **Vendor** | `PUT` | `/api/v1/admin/payment-methods/{id}` | `vendors.manage` | Update display `name` & `sortOrder` grup `PaymentMethod`. |
+| **Vendor** | `PUT` | `/api/v1/admin/payment-methods/{id}/status` | `vendors.manage` | Aktif/nonaktifkan 1 grup `PaymentMethod` (`{ "isActive": boolean }`). |
+| **Vendor** | `GET` | `/api/v1/admin/payment-channels` | `vendors.view` | Daftar katalog `PaymentChannel` (`VA_BCA`, `QRIS`, dst.) beserta mapping `VendorChannel`. |
+| **Vendor** | `PUT` | `/api/v1/admin/payment-channels/{id}` | `vendors.manage` | Update display `name` & `sortOrder` `PaymentChannel`. |
+| **Vendor** | `PUT` | `/api/v1/admin/payment-channels/{id}/status` | `vendors.manage` | Aktif/nonaktifkan `PaymentChannel` secara global (`{ "isActive": boolean }`). |
+| **Vendor** | `GET` | `/api/v1/admin/vendor-channels` | `vendors.view` | Daftar pemetaan `VendorChannel` (filter `vendorId`, `paymentChannelId`, `isActive`). |
+| **Vendor** | `PUT` | `/api/v1/admin/vendor-channels/{id}` | `vendors.manage` | Update `minAmount`, `maxAmount`, `defaultExpiryMinutes`, `supportsCancel`. |
+| **Vendor** | `PUT` | `/api/v1/admin/vendor-channels/{id}/status` | `vendors.manage` | Aktif/nonaktifkan `VendorChannel` per vendor (`{ "isActive": boolean }`). |
 | **Payment** | `GET` | `/api/v1/admin/payments` | `payments.view` | Filter: `tenantId`, `environment`, `status`, `anomalyFlag`. |
 | **Payment** | `GET` | `/api/v1/admin/payments/{id}` | `payments.view` | Detail `Payment` beserta daftar `attempts` & ringkasan `webhookDeliveries`. |
 | **Payment** | `POST` | `/api/v1/admin/payments/demo` | `payments.create_demo` | Membuat payment uji coba di mode sandbox untuk testing checkout. |

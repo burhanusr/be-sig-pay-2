@@ -13,19 +13,27 @@ Penyedia layanan payment gateway eksternal seperti E2Pay/Fiuu, Midtrans, atau Xe
 _Avoid_: Gateway, Provider, Driver
 
 **VendorAccount**:
-Konfigurasi akun merchant dan kredensial milik SIG pada satu **Vendor** untuk lingkungan Sandbox atau Production.
+Konfigurasi akun merchant dan kredensial milik SIG pada satu **Vendor** untuk satu lingkungan Sandbox atau Production.
 _Avoid_: Merchant, VendorConfig
 
 **PaymentMethod**:
-Kode metode pembayaran standar milik SIG Pay yang dipetakan ke channel pembayaran milik masing-masing **Vendor**.
-_Avoid_: PaymentChannel, TxnChannel
+Kelompok cara pembayaran standar di SIG Pay seperti Virtual Account, QRIS, E-Wallet, Retail OTC, atau Kartu Kredit.
+_Avoid_: PaymentCategory, ChannelCategory
+
+**PaymentChannel**:
+Saluran pembayaran spesifik di bawah satu **PaymentMethod** (seperti BCA Virtual Account, OVO, atau QRIS) yang dapat dipetakan ke berbagai **Vendor** melalui **VendorChannel**.
+_Avoid_: TxnChannel, SubMethod
+
+**VendorChannel**:
+Pemetaan antara satu **Vendor** dan satu **PaymentChannel** yang mendefinisikan kode channel milik vendor serta batasan operasionalnya.
+_Avoid_: VendorPaymentMethod, ChannelMapping
 
 **Payment**:
 Satu tagihan pembayaran yang dibuat oleh **Tenant** untuk satu pesanan atau invoice milik customer.
 _Avoid_: Transaction, Order
 
 **PaymentAttempt**:
-Satu percobaan pembayaran ke **VendorAccount** untuk sebuah **Payment** menggunakan satu **PaymentMethod** tertentu.
+Satu percobaan pembayaran ke **VendorAccount** untuk sebuah **Payment** menggunakan satu **PaymentChannel** tertentu.
 _Avoid_: Charge, VendorTransaction
 
 **VendorCallback**:

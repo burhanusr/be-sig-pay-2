@@ -23,6 +23,7 @@
 /vendor
 _ide_helper.php
 /docs/tickets/
+/docs/e2pay-documents/
 Homestead.json
 Homestead.yaml
 Thumbs.db

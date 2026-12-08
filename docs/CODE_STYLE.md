@@ -11,7 +11,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
   **`Route -> Form Request -> Controller -> Service -> Model -> API Resource`**
 - **Minimalist Senior Dev (Karpathy Guidelines & Ponytail):**
   - Write only the code that needs to exist—smallest complete change that fully solves the task. Zero speculative abstractions, zero unnecessary Repository/Mapper wrappers, no extra packages when native Laravel features suffice (e.g., Native `Gate` + `UserRole` enum for fixed RBAC roles).
-  - Inject concrete Services directly across modules (`TenantService`, `VendorService`, etc.). Define an interface only when multiple real implementations exist (e.g., `VendorAdapterInterface` for `MockSandbox`, `E2Pay`, `Midtrans`, `Xendit`).
+  - Inject concrete Services directly across modules (`TenantService`, `VendorService`, etc.). Define an interface only when multiple real implementations exist (e.g., `VendorAdapterInterface` for `Simulator`, `E2PayFiuu`, `Midtrans`, `Xendit`).
   - Cross-module **writes/mutations** MUST go through the owning module's Service. Cross-module **reads** for display/API Resources may use standard Eloquent `belongsTo` / eager loading to stay simple and avoid N+1 queries.
 - **Boundary Casing:**
   - **Outside (SIG Pay API Boundary):** Strict `camelCase` for incoming JSON bodies, URL query strings, and outgoing API Resource JSON envelopes. *(Exception: inbound `VendorCallback` endpoints preserve raw external vendor request/response formats.)*
@@ -28,7 +28,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
 1. **Name Variables by Outcome/Value, Not by Acquisition:** Name every variable, property, and parameter after **what its value represents in the domain**, NEVER after how it was fetched or computed.
    - **Good:** `$pendingPayment`, `$activeAttempt`, `$sandboxVendorAccount`, `$payableAmount`, `$webhookSignature`
    - **Bad:** `$fetchedPayment`, `$queryResult`, `$getAttempt`, `$calculatedAmount`, `$responseData`
-2. **Canonical Domain Vocabulary:** Follow [GLOSSARY.md](./GLOSSARY.md) consistently across models, services, routes, variables, and documentation (`Tenant`, `Vendor`, `VendorAccount`, `PaymentMethod`, `Payment`, `PaymentAttempt`, `VendorCallback`, `WebhookDelivery`).
+2. **Canonical Domain Vocabulary:** Follow [GLOSSARY.md](./GLOSSARY.md) consistently across models, services, routes, variables, and documentation (`Tenant`, `Vendor`, `VendorAccount`, `PaymentMethod`, `PaymentChannel`, `VendorChannel`, `Payment`, `PaymentAttempt`, `VendorCallback`, `WebhookDelivery`).
 3. **No Space After Negation Operator (`!`):** NEVER put a space between `!` and the negated expression (`!$tenant`, `!$this->isPaid()`, NOT `! $tenant`).
 4. **Laravel Pint:** Format all PHP files exclusively with Laravel Pint (`vendor/bin/pint`).
 5. **No Strict Types Declaration:** Do **NOT** declare `declare(strict_types=1);` in any PHP file.
@@ -67,7 +67,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
 
 ## 4. Form Requests (`Modules/<ModuleName>/app/Http/Requests/`)
 
-1. **Mandatory for All SIG Pay Actions:** Every controller method accepting input—**including `index()`**—MUST have a dedicated Form Request class (`TenantIndexRequest`, `StoreTenantRequest`, `StorePaymentRequest`, `SelectPaymentMethodRequest`). *(Raw inbound vendor callback endpoints are validated by their respective vendor adapter.)*
+1. **Mandatory for All SIG Pay Actions:** Every controller method accepting input—**including `index()`**—MUST have a dedicated Form Request class (`TenantIndexRequest`, `StoreTenantRequest`, `StorePaymentRequest`, `SelectPaymentChannelRequest`). *(Raw inbound vendor callback endpoints are validated by their respective vendor adapter.)*
 2. **Index Request Validation:** Always allow-list pagination, sorting, and filter keys:
    ```php
    public function rules(): array
@@ -82,7 +82,7 @@ This guide defines the coding, layering, and naming standards for the `be-sig-pa
        ];
    }
    ```
-3. **Strict `camelCase` Keys:** Form Request rules MUST validate `camelCase` keys only (`externalOrderId`, `paymentMethod`, `sandboxVendorAccountId`, `webhookUrl`, `isActive`). Never include `snake_case` fallbacks.
+3. **Strict `camelCase` Keys:** Form Request rules MUST validate `camelCase` keys only (`externalOrderId`, `paymentChannel`, `sandboxVendorAccountId`, `webhookUrl`, `isActive`). Never include `snake_case` fallbacks.
 
 ---
 
