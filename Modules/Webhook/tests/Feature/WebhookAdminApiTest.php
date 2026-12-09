@@ -56,7 +56,7 @@ class WebhookAdminApiTest extends TestCase
             'api_key' => 'sig_'.$suffix,
             'secret_key' => 'sk_'.$suffix,
             'webhook_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
-            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
+            'result_url' => 'https://sandbox.tenant.test/payment/result',
             'is_active' => true,
         ], $overrides));
     }
@@ -80,7 +80,7 @@ class WebhookAdminApiTest extends TestCase
             'customer_name' => 'John Doe',
             'customer_email' => 'john@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
+            'result_url' => 'https://sandbox.tenant.test/payment/result',
             'expires_at' => now()->addMinutes(30),
             'paid_at' => now(),
         ], $overrides));

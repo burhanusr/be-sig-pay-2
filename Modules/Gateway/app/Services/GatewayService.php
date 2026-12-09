@@ -83,6 +83,15 @@ class GatewayService
     /**
      * @return Collection<int, PaymentChannel>
      */
+    public function getActiveChannels(PaymentGateway $gateway): Collection
+    {
+        return PaymentChannel::query()
+            ->where('payment_gateway_id', $gateway->id)
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->get();
+    }
+
     public function getAvailableChannels(PaymentGateway $gateway, int $amount): Collection
     {
         return PaymentChannel::query()

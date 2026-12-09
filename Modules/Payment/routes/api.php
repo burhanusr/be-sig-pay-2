@@ -17,23 +17,19 @@ Route::middleware(['auth:sanctum'])->prefix('v1/admin/gateway-webhooks')->group(
     Route::get('', [AdminPaymentController::class, 'gatewayWebhooks'])->middleware('can:payments.view');
 });
 
-Route::prefix('v1/payments')
-    ->middleware('tenant.signature')
-    ->group(function (): void {
-        Route::post('/', [PaymentController::class, 'store']);
-        Route::get('/{referenceId}', [PaymentController::class, 'show']);
-        Route::post('/{referenceId}/cancel', [PaymentController::class, 'cancel']);
-    });
+Route::prefix('v1/payments')->middleware('tenant.signature')->group(function (): void {
+    Route::post('/', [PaymentController::class, 'store']);
+    Route::get('/{referenceId}', [PaymentController::class, 'show']);
+    Route::post('/{referenceId}/cancel', [PaymentController::class, 'cancel']);
+});
 
-Route::prefix('v1/checkout')
-    ->middleware('throttle:60,1')
-    ->group(function (): void {
-        Route::get('/{checkoutToken}', [HostedCheckoutController::class, 'show']);
-        Route::post('/{checkoutToken}/attempts', [HostedCheckoutController::class, 'selectChannel']);
-    });
+Route::prefix('v1/checkout')->middleware('throttle:60,1')->group(function (): void {
+    Route::get('/{checkoutToken}', [HostedCheckoutController::class, 'show']);
+    Route::post('/{checkoutToken}/channel', [HostedCheckoutController::class, 'selectChannel']);
+    Route::post('/{checkoutToken}/cancel', [HostedCheckoutController::class, 'cancel']);
+});
 
-Route::prefix('v1/gateways')
-    ->group(function (): void {
-        Route::post('/{gatewayCode}/webhook', [GatewayWebhookController::class, 'webhook']);
-        Route::match(['get', 'post'], '/{gatewayCode}/redirect', [GatewayWebhookController::class, 'redirect']);
-    });
+Route::prefix('v1/gateways')->group(function (): void {
+    Route::post('/{gatewayCode}/webhook', [GatewayWebhookController::class, 'webhook']);
+    Route::match(['get', 'post'], '/{gatewayCode}/redirect', [GatewayWebhookController::class, 'redirect']);
+});

@@ -59,7 +59,8 @@ class TenantController extends Controller
             'environment' => $request->validated('environment'),
             'paymentGatewayId' => $request->validated('paymentGatewayId'),
             'webhookUrl' => $request->validated('webhookUrl'),
-            'redirectUrl' => $request->validated('redirectUrl'),
+            'resultUrl' => $request->validated('resultUrl'),
+            'cancelUrl' => $request->validated('cancelUrl'),
             'isActive' => $request->has('isActive') ? $request->boolean('isActive') : true,
         ];
 
@@ -80,7 +81,8 @@ class TenantController extends Controller
             'environment',
             'paymentGatewayId',
             'webhookUrl',
-            'redirectUrl',
+            'resultUrl',
+            'cancelUrl',
         ];
         $dto = array_intersect_key($validated, array_flip($allowedKeys));
 

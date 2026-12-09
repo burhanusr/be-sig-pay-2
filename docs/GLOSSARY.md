@@ -17,19 +17,15 @@ Lingkungan `sandbox` atau `production` yang menentukan endpoint dan kredensial *
 _Avoid_: Mode, Stage
 
 **Tenant**:
-Satu aplikasi internal PT Saraswanti Indo Genetech (seperti SIG Connect) yang terhubung ke tepat satu **PaymentGateway** dengan satu **Environment** aktif (`sandbox` atau `production`) yang dapat diubah, serta konfigurasi `webhook_url` dan `redirect_url`.
+Satu aplikasi internal PT Saraswanti Indo Genetech (seperti SIG Connect) yang terhubung ke tepat satu **PaymentGateway** dengan satu **Environment** aktif (`sandbox` atau `production`) yang dapat diubah, serta konfigurasi `webhook_url`, `result_url`, dan `cancel_url`.
 _Avoid_: Application, Merchant, Client
 
 **Payment**:
-Satu tagihan pembayaran yang dibuat oleh **Tenant** untuk satu pesanan milik customer dan dibayar melalui Hosted Payment Page SIG Pay, dengan snapshot **Environment** dan **PaymentGateway** pada saat dibuat.
-_Avoid_: Transaction, Order
-
-**PaymentAttempt**:
-Satu percobaan pembayaran ke **PaymentGateway** untuk sebuah **Payment** menggunakan satu **PaymentChannel** tertentu; satu **Payment** dapat memiliki lebih dari satu **PaymentAttempt** jika customer mengganti channel sebelum pembayaran lunas.
-_Avoid_: Charge, VendorTransaction
+Satu tagihan pembayaran yang dibuat oleh **Tenant** untuk satu pesanan milik customer dan dibayar melalui Hosted Payment Page SIG Pay menggunakan paling banyak satu **PaymentChannel** terpilih, dengan snapshot **Environment** dan **PaymentGateway** pada saat dibuat. Pergantian **PaymentChannel** dilakukan dengan membatalkan **Payment** (`CANCELLED`) dan mengarahkan customer kembali ke **Tenant** untuk checkout ulang.
+_Avoid_: Transaction, Order, PaymentAttempt
 
 **GatewayWebhook**:
-Satu notifikasi S2S masuk dari **PaymentGateway** ke SIG Pay yang melaporkan perubahan status **PaymentAttempt**.
+Satu notifikasi S2S masuk dari **PaymentGateway** ke SIG Pay yang melaporkan perubahan status **Payment**.
 _Avoid_: VendorCallback, InboundWebhook, IPN
 
 **WebhookDelivery**:

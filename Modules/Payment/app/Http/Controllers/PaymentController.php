@@ -20,6 +20,7 @@ class PaymentController extends Controller
     public function store(CreatePaymentRequest $request): JsonResponse
     {
         $idempotencyKey = $request->header('X-Idempotency-Key');
+
         if (!is_string($idempotencyKey) || $idempotencyKey === '' || strlen($idempotencyKey) > 128) {
             throw new BusinessException(
                 'X-Idempotency-Key header is required and must be at most 128 characters.',
@@ -38,7 +39,8 @@ class PaymentController extends Controller
             'description' => $request->validated('description'),
             'customer' => $request->validated('customer'),
             'metadata' => $request->validated('metadata'),
-            'redirectUrl' => $request->validated('redirectUrl'),
+            'resultUrl' => $request->validated('resultUrl'),
+            'cancelUrl' => $request->validated('cancelUrl'),
         ];
 
         $result = $this->paymentService->create($tenant, $idempotencyKey, $dto);

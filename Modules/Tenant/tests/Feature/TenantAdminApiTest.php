@@ -93,7 +93,7 @@ class TenantAdminApiTest extends TestCase
             'environment' => 'sandbox',
             'paymentGatewayId' => $e2pay->id,
             'webhookUrl' => 'https://sandbox.sigconnect.id/webhooks',
-            'redirectUrl' => 'https://sandbox.sigconnect.id/return',
+            'resultUrl' => 'https://sandbox.sigconnect.id/return',
         ]);
 
         $response->assertCreated()
@@ -106,7 +106,8 @@ class TenantAdminApiTest extends TestCase
             ->assertJsonPath('data.paymentGateway.id', $e2pay->id)
             ->assertJsonPath('data.paymentGateway.code', 'e2pay_default')
             ->assertJsonPath('data.webhookUrl', 'https://sandbox.sigconnect.id/webhooks')
-            ->assertJsonPath('data.redirectUrl', 'https://sandbox.sigconnect.id/return');
+            ->assertJsonPath('data.resultUrl', 'https://sandbox.sigconnect.id/return')
+            ->assertJsonPath('data.cancelUrl', 'https://sandbox.sigconnect.id/return');
 
         $data = $response->json('data');
         $this->assertMatchesRegularExpression('/^sig_[A-Za-z0-9]{32}$/', $data['apiKey']);
@@ -117,15 +118,39 @@ class TenantAdminApiTest extends TestCase
         $this->assertNotNull($rawRow);
         $this->assertNotSame($data['secretKey'], $rawRow->secret_key);
 
-        // Verify GET list never exposes secretKey
+        // Verify GET list exposes secretKey and apiKey for admin view
         $listResponse = $this->getJson('/api/v1/admin/tenants');
         $listResponse->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonCount(1, 'data.data');
 
         $listItem = $listResponse->json('data.data.0');
-        $this->assertArrayNotHasKey('secretKey', $listItem);
+        $this->assertSame($data['secretKey'], $listItem['secretKey']);
         $this->assertSame($data['apiKey'], $listItem['apiKey']);
+    }
+
+    public function test_create_tenant_auto_generates_unique_app_id_when_omitted(): void
+    {
+        Sanctum::actingAs($this->createUser(UserRole::SUPER_ADMIN));
+
+        $e2pay = $this->e2payGateway();
+
+        $first = $this->postJson('/api/v1/admin/tenants', [
+            'name' => 'SIG Storefront',
+            'environment' => 'sandbox',
+            'paymentGatewayId' => $e2pay->id,
+        ])->assertCreated();
+
+        $this->assertSame('sig-storefront', $first->json('data.appId'));
+
+        $second = $this->postJson('/api/v1/admin/tenants', [
+            'name' => 'SIG Storefront',
+            'environment' => 'sandbox',
+            'paymentGatewayId' => $e2pay->id,
+        ])->assertCreated();
+
+        $this->assertMatchesRegularExpression('/^sig-storefront-[a-z0-9]{5}$/', $second->json('data.appId'));
+        $this->assertNotSame($first->json('data.appId'), $second->json('data.appId'));
     }
 
     public function test_super_admin_can_create_production_tenant_and_inspect_detail(): void
@@ -160,7 +185,7 @@ class TenantAdminApiTest extends TestCase
             ->assertJsonPath('data.paymentGateway.id', $e2pay->id);
 
         $showData = $showResponse->json('data');
-        $this->assertArrayNotHasKey('secretKey', $showData);
+        $this->assertSame($data['secretKey'], $showData['secretKey']);
         $this->assertArrayNotHasKey('credentials', $showData['paymentGateway']);
     }
 
@@ -257,7 +282,7 @@ class TenantAdminApiTest extends TestCase
             'environment' => 'sandbox',
             'paymentGatewayId' => $e2pay->id,
             'webhookUrl' => 'javascript:alert(1)',
-            'redirectUrl' => 'file:///etc/passwd',
+            'resultUrl' => 'file:///etc/passwd',
         ])->assertStatus(422)
             ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
     }
@@ -363,7 +388,7 @@ class TenantAdminApiTest extends TestCase
             'environment' => 'sandbox',
             'paymentGatewayId' => $e2pay->id,
             'webhookUrl' => 'https://sbx.example.com/webhook',
-            'redirectUrl' => 'https://sbx.example.com/redirect',
+            'resultUrl' => 'https://sbx.example.com/redirect',
         ])->assertCreated();
 
         $tenantId = $createResponse->json('data.id');
@@ -394,8 +419,9 @@ class TenantAdminApiTest extends TestCase
             ->assertJsonPath('data.apiKey', $originalApiKey)
             ->assertJsonPath('data.paymentGatewayId', $e2pay->id)
             ->assertJsonPath('data.webhookUrl', null)
-            ->assertJsonPath('data.redirectUrl', 'https://sbx.example.com/redirect')
-            ->assertJsonMissingPath('data.secretKey');
+            ->assertJsonPath('data.resultUrl', 'https://sbx.example.com/redirect')
+            ->assertJsonPath('data.cancelUrl', 'https://sbx.example.com/redirect')
+            ->assertJsonPath('data.secretKey', $createResponse->json('data.secretKey'));
 
         // Switch to another configured active gateway
         $secondGateway = $this->createGateway(isActive: true, configuredEnv: Environment::PRODUCTION);
@@ -424,7 +450,7 @@ class TenantAdminApiTest extends TestCase
         $this->putJson("/api/v1/admin/tenants/{$tenant['id']}", [
             'name' => str_repeat('a', 151),
             'webhookUrl' => 'javascript:alert(1)',
-            'redirectUrl' => 'ftp://example.com/redirect',
+            'resultUrl' => 'ftp://example.com/redirect',
         ])
             ->assertStatus(422)
             ->assertJsonPath('errorCode', 'VALIDATION_ERROR');
@@ -488,7 +514,7 @@ class TenantAdminApiTest extends TestCase
             'isActive' => false,
         ])->assertOk()
             ->assertJsonPath('data.isActive', false)
-            ->assertJsonMissingPath('data.secretKey');
+            ->assertJsonPath('data.secretKey', $createResponse->json('data.secretKey'));
 
         $this->assertDatabaseHas('tenants', [
             'id' => $tenantId,

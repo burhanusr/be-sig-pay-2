@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|
 | **`Auth`** | Autentikasi Admin Portal berbasis Sanctum, SVG CAPTCHA single-use, lockout login, RBAC (`super_admin`, `operator`, `viewer`), dan kolom kesiapan SSO internal. | `users`, `personal_access_tokens` |
 | **`Gateway`** | Registry server-managed `PaymentGateway` (`code` + `driver`; kredensial `sandbox` & `production` eksklusif di `.env` → `Modules/Gateway/config/config.php`, [ADR 0001](./adr/0001-server-managed-payment-gateways.md)), daftar `PaymentChannel` milik masing-masing gateway beserta metadata UI standar ([ADR 0002](./adr/0002-gateway-owned-payment-channels.md)), Admin API read + toggle `is_active`, serta `PaymentGatewayAdapterInterface` (`E2PayAdapter`, siap untuk `Midtrans`, `Xendit`). | `payment_gateways`, `payment_channels` |
-| **`Tenant`** | Registrasi aplikasi internal (1 record per aplikasi, unique `app_id`), konfigurasi `environment` (`sandbox`\|`production`) & `payment_gateway_id` yang dapat diubah dengan validasi kesiapan kredensial `.env` ([ADR 0004](./adr/0004-mutable-tenant-environment-with-payment-snapshots.md)), 1 pasang `api_key` netral-environment (`sig_*`) + `secret_key` terenkripsi, `webhook_url` & default `redirect_url`, middleware `tenant.signature`, dan helper penandatanganan outbound webhook. | `tenants` |
+| **`Tenant`** | Registrasi aplikasi internal (1 record per aplikasi, unique `app_id`), konfigurasi `environment` (`sandbox`\|`production`) & `payment_gateway_id` yang dapat diubah dengan validasi kesiapan kredensial `.env` ([ADR 0004](./adr/0004-mutable-tenant-environment-with-payment-snapshots.md)), 1 pasang `api_key` netral-environment (`sig_*`) + `secret_key` terenkripsi, `webhook_url` & default `result_url`, middleware `tenant.signature`, dan helper penandatanganan outbound webhook. | `tenants` |
 | **`Payment`** | Pembuatan `Payment` khusus Hosted Payment Page (S2S + idempotency + snapshot `environment` & `payment_gateway_id`), Public Hosted Checkout API (daftar channel aktif milik gateway snapshot + pilih/ganti channel dengan best-effort cancel, [ADR 0003](./adr/0003-separate-payment-and-payment-attempt.md)), inbound `GatewayWebhook` (`/api/v1/gateways/{code}/webhook`) & browser redirect proxy (`/api/v1/gateways/{code}/redirect`, [ADR 0005](./adr/0005-proxy-gateway-browser-redirects-through-backend.md)), auto-expiry, cancel oleh Tenant, rekonsiliasi status, deteksi anomali, dan admin demo payment. | `payments`, `payment_attempts`, `gateway_webhooks` |
 | **`Webhook`** | Mendengar `PaymentStatusChanged` (`DB::afterCommit`), menandatangani payload HMAC-SHA256, mengirim ke `tenant.webhook_url` via Queue Worker dengan 5x exponential backoff pada 1 record `WebhookDelivery`, serta menyediakan log & retry manual di Admin. | `webhook_deliveries` |
 
@@ -86,7 +86,7 @@ erDiagram
         string api_key UK "sig_*"
         text secret_key "encrypted"
         string webhook_url "nullable"
-        string redirect_url "nullable"
+        string result_url "nullable"
         boolean is_active
     }
 
@@ -109,7 +109,7 @@ erDiagram
         string customer_email
         string customer_phone
         json metadata "nullable"
-        string redirect_url "resolved from request or tenant default"
+        string result_url "resolved from request or tenant default"
         timestamp expires_at "controlled by SIG Pay"
         timestamp paid_at "nullable"
     }
@@ -163,7 +163,7 @@ erDiagram
 
 > [!IMPORTANT]
 > - **Snapshot Invariant:** `payments.payment_gateway_id` dan `payments.environment` disalin dari `Tenant` saat pembuatan `Payment` agar mutasi `Tenant` tidak merusak transaksi `PENDING` ([ADR 0004](./adr/0004-mutable-tenant-environment-with-payment-snapshots.md)).
-> - **Idempotency Constraint:** Unique `(tenant_id, idempotency_key)` mencegah duplikasi tagihan; `idempotency_hash` (`externalOrderId`, `amount`, `currency`, `redirectUrl`) menolak konflik payload dengan HTTP `409 Conflict`.
+> - **Idempotency Constraint:** Unique `(tenant_id, idempotency_key)` mencegah duplikasi tagihan; `idempotency_hash` (`externalOrderId`, `amount`, `currency`, `resultUrl`) menolak konflik payload dengan HTTP `409 Conflict`.
 > - **Gateway Order ID Limit:** `payment_attempts.gateway_order_id` (`ATT-{ULID}`, 30 karakter) wajib `<= 32` karakter demi batas `oID`/`ReferenceNo` pada API requery & void E2Pay.
 > - **Credential Fail-Closed:** Kredensial tiap `PaymentGateway` disimpan hanya di `.env` → `Modules/Gateway/config/config.php` (`gateway.gateways.{code}.{sandbox|production}`). Mengikat/mengubah `Tenant` ke environment yang kredensialnya kosong atau gateway nonaktif ditolak `422`, dan adapter tetap fail-closed saat runtime.
 
@@ -190,14 +190,14 @@ sequenceDiagram
     SIGPay-->>UI: Detail Payment + daftar PaymentChannel aktif (dikelompokkan by category)
 
     Customer->>UI: Pilih BCA VA lalu klik Continue
-    UI->>SIGPay: POST /api/v1/checkout/{checkoutToken}/attempts (channelCode: E2PAY_BCA_VA)
+    UI->>SIGPay: POST /api/v1/checkout/{checkoutToken}/channel (channelCode: E2PAY_BCA_VA)
     SIGPay->>GW: Direct Server 1.4.0 Charge (ATT-001, env dari Payment.environment)
     GW-->>SIGPay: Nomor VA + expiry
     SIGPay-->>UI: activeAttempt (instructionType: VA_NUMBER, instructionPayload)
 
     Note over Customer,GW: Customer berubah pikiran, ganti ke QRIS
     Customer->>UI: Pilih QRIS lalu klik Continue
-    UI->>SIGPay: POST /api/v1/checkout/{checkoutToken}/attempts (channelCode: E2PAY_CIMB_QRIS)
+    UI->>SIGPay: POST /api/v1/checkout/{checkoutToken}/channel (channelCode: E2PAY_CIMB_QRIS)
     SIGPay->>GW: Best-effort Cancel ATT-001 (jika supports_cancel)
     SIGPay->>SIGPay: ATT-001 = CANCELLED (berhasil) atau SUPERSEDED (gagal/tidak didukung)
     SIGPay->>GW: Direct Server 1.4.0 Charge (ATT-002)
@@ -228,13 +228,13 @@ sequenceDiagram
 
     alt Channel Inline (VA, QRIS, OTC)
         Customer->>SIGPay: Hosted UI polling GET /api/v1/checkout/{token}
-        SIGPay-->>Customer: status = PAID + redirectUrl
-        Customer->>App: Browser redirect ke redirectUrl?referenceId=...&externalOrderId=...&status=PAID
+        SIGPay-->>Customer: status = PAID + resultUrl
+        Customer->>App: Browser redirect ke resultUrl?referenceId=...&externalOrderId=...&status=PAID
     else Channel Redirect / Hosted CC
         GW->>SIGPay: Browser POST /api/v1/gateways/e2pay_default/redirect
         SIGPay->>SIGPay: Verifikasi skey + POST treq=1 ACK ke E2Pay
         alt Payment PAID / EXPIRED / CANCELLED
-            SIGPay-->>Customer: HTTP 303 GET -> tenant redirectUrl?referenceId=...&externalOrderId=...&status=...
+            SIGPay-->>Customer: HTTP 303 GET -> tenant resultUrl?referenceId=...&externalOrderId=...&status=...
         else Attempt gagal/cancel & Payment masih PENDING
             SIGPay-->>Customer: HTTP 303 GET -> Hosted Payment Page SIG Pay (pilih channel lain)
         end

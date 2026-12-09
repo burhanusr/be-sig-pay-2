@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0006
+---
+
 # Separate Payment and PaymentAttempt
 
 SIG Pay memisahkan entitas **Payment** (tagihan dari **Tenant**) dari **PaymentAttempt** (eksekusi charge ke **PaymentGateway** untuk satu **PaymentChannel** tertentu). Pemisahan ini memungkinkan customer mengganti **PaymentChannel** di Hosted Payment Page selama **Payment** masih `PENDING` — attempt sebelumnya dibatalkan secara *best-effort* ke gateway dan attempt baru dibuat — tanpa mengubah identitas tagihan milik **Tenant**.

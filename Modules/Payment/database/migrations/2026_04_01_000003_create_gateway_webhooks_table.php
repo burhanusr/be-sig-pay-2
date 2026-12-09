@@ -11,9 +11,8 @@ return new class extends Migration
     {
         Schema::create('gateway_webhooks', function (Blueprint $table): void {
             $table->uuid('id')->primary();
-            $table->foreignUuid('payment_attempt_id')->nullable()->constrained('payment_attempts')->nullOnDelete();
+            $table->foreignUuid('payment_id')->nullable()->constrained('payments')->nullOnDelete();
             $table->string('gateway_code', 40)->index();
-            $table->string('gateway_order_id', 64)->nullable()->index();
             $table->boolean('signature_valid')->default(false);
             $table->json('headers');
             $table->json('payload');

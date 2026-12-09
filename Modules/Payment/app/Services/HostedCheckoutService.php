@@ -6,16 +6,14 @@ use App\Exceptions\BusinessException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Modules\Gateway\Data\GatewayCancelRequest;
 use Modules\Gateway\Data\GatewayChargeRequest;
+use Modules\Gateway\Data\GatewayStatusRequest;
 use Modules\Gateway\Models\PaymentChannel;
 use Modules\Gateway\Services\GatewayService;
-use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\Payment;
-use Modules\Payment\Models\PaymentAttempt;
 use Throwable;
 
 class HostedCheckoutService
@@ -32,7 +30,7 @@ class HostedCheckoutService
     public function getCheckout(string $checkoutToken): array
     {
         $payment = Payment::query()
-            ->with(['tenant', 'paymentGateway', 'latestAttempt'])
+            ->with(['tenant', 'paymentGateway'])
             ->where('checkout_token', $checkoutToken)
             ->first();
 
@@ -42,16 +40,16 @@ class HostedCheckoutService
 
         $payment = $this->expireIfNeeded($payment);
 
-        $availableChannels = $this->gatewayService->getAvailableChannels($payment->paymentGateway, $payment->amount);
+        $activeChannels = $this->gatewayService->getActiveChannels($payment->paymentGateway);
 
         return [
             'payment' => $payment,
-            'availablePaymentChannels' => $this->groupChannelsByCategory($availableChannels),
+            'availablePaymentChannels' => $this->groupChannelsByCategory($activeChannels, $payment->amount),
         ];
     }
 
     /**
-     * Select or switch a payment channel on a hosted checkout session.
+     * Select a single payment channel on a hosted checkout session.
      *
      * @param  array<string, mixed>  $dto
      * @return array{payment: Payment, availablePaymentChannels: array<int, array<string, mixed>>}
@@ -60,102 +58,237 @@ class HostedCheckoutService
     {
         $channelCode = (string) $dto['channelCode'];
 
-        $payment = Payment::query()
-            ->with(['tenant', 'paymentGateway', 'latestAttempt'])
-            ->where('checkout_token', $checkoutToken)
-            ->first();
+        $payment = DB::transaction(function () use ($checkoutToken, $channelCode): Payment {
+            $locked = Payment::query()
+                ->with(['tenant', 'paymentGateway'])
+                ->where('checkout_token', $checkoutToken)
+                ->lockForUpdate()
+                ->first();
 
-        if ($payment === null) {
-            throw new BusinessException('Checkout session not found.', 404, 'NOT_FOUND');
-        }
+            if ($locked === null) {
+                throw new BusinessException('Checkout session not found.', 404, 'NOT_FOUND');
+            }
 
-        $payment = $this->expireIfNeeded($payment);
+            if ($locked->status === PaymentStatus::PENDING && now()->gte($locked->expires_at)) {
+                $locked->update(['status' => PaymentStatus::EXPIRED]);
 
-        if ($payment->status === PaymentStatus::EXPIRED) {
-            throw new BusinessException('Payment has expired.', 409, 'PAYMENT_EXPIRED');
-        }
+                DB::afterCommit(function () use ($locked): void {
+                    PaymentStatusChanged::dispatch($locked->fresh(), PaymentStatus::PENDING, PaymentStatus::EXPIRED);
+                });
 
-        if ($payment->status !== PaymentStatus::PENDING) {
-            throw new BusinessException(
-                "Payment in status {$payment->status->value} cannot accept channel selection.",
-                409,
-                'PAYMENT_NOT_PENDING',
+                throw new BusinessException('Payment has expired.', 409, 'PAYMENT_EXPIRED');
+            }
+
+            if ($locked->status === PaymentStatus::EXPIRED) {
+                throw new BusinessException('Payment has expired.', 409, 'PAYMENT_EXPIRED');
+            }
+
+            if ($locked->status !== PaymentStatus::PENDING) {
+                throw new BusinessException(
+                    "Payment in status {$locked->status->value} cannot accept channel selection.",
+                    409,
+                    'PAYMENT_NOT_PENDING',
+                );
+            }
+
+            if ($locked->channel_code !== null) {
+                if ($locked->channel_code === $channelCode) {
+                    return $locked;
+                }
+
+                throw new BusinessException(
+                    'A payment channel has already been selected for this payment.',
+                    409,
+                    'PAYMENT_CHANNEL_ALREADY_SELECTED',
+                );
+            }
+
+            $paymentGateway = $locked->paymentGateway;
+            $channel = $this->gatewayService->resolveActiveChannel($paymentGateway, $channelCode, $locked->amount);
+            $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $locked->environment);
+
+            $gatewayOrderId = $locked->reference_id;
+            $channelExpiresAt = $this->computeChannelExpiresAt($locked->expires_at, $channel->default_expiry_minutes);
+
+            $gatewayCode = $paymentGateway->code;
+            $redirectUrl = url("/api/v1/gateways/{$gatewayCode}/redirect");
+            $webhookUrl = url("/api/v1/gateways/{$gatewayCode}/webhook");
+            $cancelUrl = url("/api/v1/gateways/{$gatewayCode}/redirect?cancelled=1&orderid={$gatewayOrderId}");
+
+            $chargeRequest = new GatewayChargeRequest(
+                gatewayOrderId: $gatewayOrderId,
+                amount: $locked->amount,
+                currency: $locked->currency,
+                customerName: $locked->customer_name,
+                customerEmail: $locked->customer_email,
+                customerPhone: $locked->customer_phone,
+                description: $locked->description ?? "Payment {$locked->reference_id}",
+                returnUrl: $redirectUrl,
+                webhookUrl: $webhookUrl,
+                cancelUrl: $cancelUrl,
+                expiresAt: $channelExpiresAt,
             );
-        }
 
-        $paymentGateway = $payment->paymentGateway;
-        $availableChannels = $this->gatewayService->getAvailableChannels($paymentGateway, $payment->amount);
-        $groupedChannels = $this->groupChannelsByCategory($availableChannels);
+            $adapter = $this->gatewayService->adapterFor($paymentGateway);
+            $chargeResponse = $adapter->charge($paymentGateway, $channel, $chargeRequest, $locked->environment);
 
-        $activeAttempt = $payment->latestAttempt;
-        if (
-            $activeAttempt !== null
-            && $activeAttempt->status === PaymentAttemptStatus::PENDING
-            && $activeAttempt->channel_code === $channelCode
-            && now()->lt($activeAttempt->expires_at)
-        ) {
-            return [
-                'payment' => $payment,
-                'availablePaymentChannels' => $groupedChannels,
-            ];
-        }
+            $finalExpiresAt = $chargeResponse->expiresAt->lt($channelExpiresAt)
+                ? $chargeResponse->expiresAt
+                : $channelExpiresAt;
 
-        $channel = $this->gatewayService->resolveActiveChannel($paymentGateway, $channelCode, $payment->amount);
-        $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $payment->environment);
+            $locked->update([
+                'payment_channel_id' => $channel->id,
+                'channel_code' => $channel->code,
+                'gateway_reference_id' => $chargeResponse->gatewayReferenceId,
+                'instruction_type' => $chargeResponse->instructionType,
+                'instruction_payload' => $chargeResponse->instructionPayload,
+                'raw_gateway_response' => $chargeResponse->rawResponse,
+                'expires_at' => $finalExpiresAt,
+            ]);
 
-        if ($activeAttempt !== null && $activeAttempt->status === PaymentAttemptStatus::PENDING) {
-            $activeAttempt->loadMissing(['paymentGateway', 'paymentChannel']);
-            $this->cancelPendingAttemptBestEffort($payment, $activeAttempt);
-        }
+            return $locked->fresh(['tenant', 'paymentGateway']);
+        });
 
-        $gatewayOrderId = 'ATT-'.Str::ulid()->toBase32();
-        $attemptExpiresAt = $this->computeAttemptExpiresAt($payment->expires_at, $channel->default_expiry_minutes);
-
-        $gatewayCode = $paymentGateway->code;
-        $redirectUrl = url("/api/v1/gateways/{$gatewayCode}/redirect");
-        $webhookUrl = url("/api/v1/gateways/{$gatewayCode}/webhook");
-        $cancelUrl = url("/api/v1/gateways/{$gatewayCode}/redirect?cancelled=1&orderid={$gatewayOrderId}");
-
-        $chargeRequest = new GatewayChargeRequest(
-            gatewayOrderId: $gatewayOrderId,
-            amount: $payment->amount,
-            currency: $payment->currency,
-            customerName: $payment->customer_name,
-            customerEmail: $payment->customer_email,
-            customerPhone: $payment->customer_phone,
-            description: $payment->description ?? "Payment {$payment->reference_id}",
-            returnUrl: $redirectUrl,
-            webhookUrl: $webhookUrl,
-            cancelUrl: $cancelUrl,
-            expiresAt: $attemptExpiresAt,
-        );
-
-        $adapter = $this->gatewayService->adapterFor($paymentGateway);
-        $chargeResponse = $adapter->charge($paymentGateway, $channel, $chargeRequest, $payment->environment);
-
-        $finalExpiresAt = $chargeResponse->expiresAt->lt($attemptExpiresAt)
-            ? $chargeResponse->expiresAt
-            : $attemptExpiresAt;
-
-        PaymentAttempt::create([
-            'payment_id' => $payment->id,
-            'payment_gateway_id' => $paymentGateway->id,
-            'payment_channel_id' => $channel->id,
-            'gateway_order_id' => $gatewayOrderId,
-            'gateway_reference_id' => $chargeResponse->gatewayReferenceId,
-            'channel_code' => $channel->code,
-            'amount' => $payment->amount,
-            'currency' => $payment->currency,
-            'status' => PaymentAttemptStatus::PENDING,
-            'instruction_type' => $chargeResponse->instructionType,
-            'instruction_payload' => $chargeResponse->instructionPayload,
-            'raw_gateway_response' => $chargeResponse->rawResponse,
-            'expires_at' => $finalExpiresAt,
-        ]);
+        $activeChannels = $this->gatewayService->getActiveChannels($payment->paymentGateway);
 
         return [
-            'payment' => $payment->fresh(['tenant', 'paymentGateway', 'latestAttempt']),
-            'availablePaymentChannels' => $groupedChannels,
+            'payment' => $payment,
+            'availablePaymentChannels' => $this->groupChannelsByCategory($activeChannels, $payment->amount),
+        ];
+    }
+
+    /**
+     * Cancel a pending hosted checkout session, verifying gateway status if a channel was selected.
+     *
+     * @return array{payment: Payment, availablePaymentChannels: array<int, array<string, mixed>>}
+     */
+    public function cancel(string $checkoutToken): array
+    {
+        $payment = DB::transaction(function () use ($checkoutToken): Payment {
+            $locked = Payment::query()
+                ->with(['tenant', 'paymentGateway', 'paymentChannel'])
+                ->where('checkout_token', $checkoutToken)
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                throw new BusinessException('Checkout session not found.', 404, 'NOT_FOUND');
+            }
+
+            if ($locked->status === PaymentStatus::PENDING && now()->gte($locked->expires_at)) {
+                $locked->update(['status' => PaymentStatus::EXPIRED]);
+
+                DB::afterCommit(function () use ($locked): void {
+                    PaymentStatusChanged::dispatch($locked->fresh(), PaymentStatus::PENDING, PaymentStatus::EXPIRED);
+                });
+
+                throw new BusinessException('Payment has expired.', 409, 'PAYMENT_EXPIRED');
+            }
+
+            if ($locked->status === PaymentStatus::EXPIRED) {
+                throw new BusinessException('Payment has expired.', 409, 'PAYMENT_EXPIRED');
+            }
+
+            if ($locked->status !== PaymentStatus::PENDING) {
+                throw new BusinessException(
+                    "Payment in status {$locked->status->value} cannot be cancelled.",
+                    409,
+                    'PAYMENT_NOT_PENDING',
+                );
+            }
+
+            if ($locked->channel_code !== null) {
+                $paymentGateway = $locked->paymentGateway;
+                $adapter = $this->gatewayService->adapterFor($paymentGateway);
+
+                try {
+                    $statusResult = $adapter->checkStatus(
+                        $paymentGateway,
+                        new GatewayStatusRequest(
+                            gatewayOrderId: $locked->reference_id,
+                            gatewayReferenceId: $locked->gateway_reference_id,
+                            amount: (int) $locked->amount,
+                        ),
+                        $locked->environment,
+                    );
+                } catch (Throwable) {
+                    throw new BusinessException(
+                        'Unable to verify payment status with gateway.',
+                        503,
+                        'GATEWAY_UNAVAILABLE',
+                    );
+                }
+
+                $gatewayStatus = strtoupper(trim($statusResult->status));
+
+                if ($gatewayStatus === 'PAID') {
+                    $locked->update([
+                        'status' => PaymentStatus::PAID,
+                        'paid_at' => now(),
+                        'gateway_reference_id' => $statusResult->gatewayReferenceId ?? $locked->gateway_reference_id,
+                    ]);
+
+                    DB::afterCommit(function () use ($locked): void {
+                        PaymentStatusChanged::dispatch($locked->fresh(), PaymentStatus::PENDING, PaymentStatus::PAID);
+                    });
+
+                    return $locked->fresh(['tenant', 'paymentGateway']);
+                }
+
+                if ($gatewayStatus === 'FAILED') {
+                    $locked->update(['status' => PaymentStatus::FAILED]);
+
+                    DB::afterCommit(function () use ($locked): void {
+                        PaymentStatusChanged::dispatch($locked->fresh(), PaymentStatus::PENDING, PaymentStatus::FAILED);
+                    });
+
+                    return $locked->fresh(['tenant', 'paymentGateway']);
+                }
+
+                if ($gatewayStatus === 'EXPIRED') {
+                    $locked->update(['status' => PaymentStatus::EXPIRED]);
+
+                    DB::afterCommit(function () use ($locked): void {
+                        PaymentStatusChanged::dispatch($locked->fresh(), PaymentStatus::PENDING, PaymentStatus::EXPIRED);
+                    });
+
+                    return $locked->fresh(['tenant', 'paymentGateway']);
+                }
+
+                try {
+                    $adapter->cancel(
+                        $paymentGateway,
+                        new GatewayCancelRequest(
+                            gatewayOrderId: $locked->reference_id,
+                            gatewayReferenceId: $locked->gateway_reference_id,
+                            channelCode: $locked->channel_code,
+                            channelCategory: $locked->paymentChannel?->category,
+                            amount: $locked->amount,
+                        ),
+                        $locked->environment,
+                    );
+                } catch (Throwable) {
+                    // Best-effort void; proceed to cancel locally.
+                }
+            }
+
+            $locked->update([
+                'status' => PaymentStatus::CANCELLED,
+                'cancelled_at' => now(),
+            ]);
+
+            DB::afterCommit(function () use ($locked): void {
+                PaymentStatusChanged::dispatch($locked->fresh(), PaymentStatus::PENDING, PaymentStatus::CANCELLED);
+            });
+
+            return $locked->fresh(['tenant', 'paymentGateway']);
+        });
+
+        $activeChannels = $this->gatewayService->getActiveChannels($payment->paymentGateway);
+
+        return [
+            'payment' => $payment,
+            'availablePaymentChannels' => $this->groupChannelsByCategory($activeChannels, $payment->amount),
         ];
     }
 
@@ -165,7 +298,7 @@ class HostedCheckoutService
      * @param  Collection<int, PaymentChannel>  $channels
      * @return array<int, array<string, mixed>>
      */
-    private function groupChannelsByCategory(Collection $channels): array
+    private function groupChannelsByCategory(Collection $channels, int $amount): array
     {
         $grouped = [];
 
@@ -179,12 +312,16 @@ class HostedCheckoutService
                 ];
             }
 
+            $isEligible = $channel->min_amount <= $amount
+                && ($channel->max_amount === null || $channel->max_amount >= $amount);
+
             $grouped[$categoryCode]['channels'][] = [
                 'code' => $channel->code,
                 'name' => $channel->name,
                 'icon' => $channel->icon,
                 'minAmount' => $channel->min_amount,
                 'maxAmount' => $channel->max_amount,
+                'isEligible' => $isEligible,
                 'defaultExpiryMinutes' => $channel->default_expiry_minutes,
                 'sortOrder' => $channel->sort_order,
             ];
@@ -206,15 +343,10 @@ class HostedCheckoutService
                 ->firstOrFail();
 
             if ($locked->status !== PaymentStatus::PENDING || now()->lt($locked->expires_at)) {
-                return $locked->load(['tenant', 'paymentGateway', 'latestAttempt']);
+                return $locked->load(['tenant', 'paymentGateway']);
             }
 
             $previousStatus = $locked->status;
-
-            PaymentAttempt::query()
-                ->where('payment_id', $locked->id)
-                ->where('status', PaymentAttemptStatus::PENDING->value)
-                ->update(['status' => PaymentAttemptStatus::EXPIRED->value]);
 
             $locked->update([
                 'status' => PaymentStatus::EXPIRED,
@@ -224,40 +356,11 @@ class HostedCheckoutService
                 PaymentStatusChanged::dispatch($locked->fresh(), $previousStatus, PaymentStatus::EXPIRED);
             });
 
-            return $locked->fresh(['tenant', 'paymentGateway', 'latestAttempt']);
+            return $locked->fresh(['tenant', 'paymentGateway']);
         });
     }
 
-    private function cancelPendingAttemptBestEffort(Payment $payment, PaymentAttempt $attempt): void
-    {
-        $cancelled = false;
-
-        try {
-            $adapter = $this->gatewayService->adapterFor($attempt->paymentGateway);
-            $cancelResponse = $adapter->cancel(
-                $attempt->paymentGateway,
-                new GatewayCancelRequest(
-                    gatewayOrderId: $attempt->gateway_order_id,
-                    gatewayReferenceId: $attempt->gateway_reference_id,
-                    channelCode: $attempt->channel_code,
-                    channelCategory: $attempt->paymentChannel?->category,
-                    amount: $attempt->amount,
-                ),
-                $payment->environment,
-            );
-
-            $cancelled = $cancelResponse->cancelled;
-        } catch (Throwable) {
-            $cancelled = false;
-        }
-
-        $attempt->update([
-            'status' => $cancelled ? PaymentAttemptStatus::CANCELLED : PaymentAttemptStatus::SUPERSEDED,
-            'cancelled_at' => now(),
-        ]);
-    }
-
-    private function computeAttemptExpiresAt(Carbon $paymentExpiresAt, int $defaultExpiryMinutes): Carbon
+    private function computeChannelExpiresAt(Carbon $paymentExpiresAt, int $defaultExpiryMinutes): Carbon
     {
         $channelExpiry = now()->addMinutes($defaultExpiryMinutes);
 

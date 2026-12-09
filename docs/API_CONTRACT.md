@@ -71,7 +71,7 @@ Setiap request WAJIB menyertakan:
 - **Extra Header:** `X-Idempotency-Key` *(wajib, maks 128 karakter)*.
   - Key sama + payload identik → HTTP `200 OK` mengembalikan `Payment` yang sudah ada.
   - Key sama + payload berbeda → HTTP `409 Conflict` (`IDEMPOTENCY_CONFLICT`).
-- **Aturan `redirectUrl`:** Opsional pada payload jika `Tenant.redirect_url` sudah terisi; jika keduanya kosong ditolak `422`.
+- **Aturan `resultUrl`:** Opsional pada payload jika `Tenant.result_url` sudah terisi; jika keduanya kosong ditolak `422`.
 - **Snapshot:** Menyimpan `tenant.environment` dan `tenant.payment_gateway_id` saat pembuatan. Menolak `422`/`503` bila `PaymentGateway` tidak aktif atau kredensial environment-nya belum dikonfigurasi di `.env`.
 
 **Request Body:**
@@ -81,7 +81,7 @@ Setiap request WAJIB menyertakan:
   "amount": 500000,
   "currency": "IDR",
   "description": "Pembayaran Uji Lab #0001",
-  "redirectUrl": "https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result",
+  "resultUrl": "https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result",
   "customer": {
     "name": "Budi Santoso",
     "email": "budi@example.com",
@@ -92,7 +92,7 @@ Setiap request WAJIB menyertakan:
   }
 }
 ```
-*(Wajib: `externalOrderId`, `amount`, `customer.name`, `customer.email`, `customer.phone` [8–14 digit numerik non-sekuensial]. Opsional: `currency` default `"IDR"`, `description`, `redirectUrl`, `metadata`.)*
+*(Wajib: `externalOrderId`, `amount`, `customer.name`, `customer.email`, `customer.phone` [8–14 digit numerik non-sekuensial]. Opsional: `currency` default `"IDR"`, `description`, `resultUrl`, `metadata`.)*
 
 **Response (`201 Created` / `200 OK` jika idempotent):**
 ```json
@@ -112,7 +112,7 @@ Setiap request WAJIB menyertakan:
     "anomalyFlag": null,
     "checkoutToken": "64-char-random-token",
     "checkoutUrl": "https://pay.siglab.co.id/checkout/64-char-random-token",
-    "redirectUrl": "https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result",
+    "resultUrl": "https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result",
     "expiresAt": "2026-12-09T12:00:00Z",
     "paidAt": null,
     "activeAttempt": null
@@ -163,8 +163,8 @@ Rate-limited (`throttle:60,1`), tanpa Bearer token, menggunakan capability `chec
 
 | Method | Endpoint | Deskripsi |
 |---|---|---|
-| `GET` | `/api/v1/checkout/{checkoutToken}` | Detail tagihan (`referenceId`, `externalOrderId`, `tenantName`, `environment`, `amount`, `currency`, `description`, `status`, `expiresAt`, `redirectUrl`, `paidAt`), `activeAttempt` (dengan `instruction`), dan `availableChannels` dikelompokkan berdasarkan `category` (`VA`, `QRIS`, `EWALLET`, `OTC`, `CARD`, `IB`, `BNPL`) dari `PaymentChannel` aktif milik `Payment.paymentGateway` yang memenuhi batas `minAmount`/`maxAmount`. Juga digunakan untuk polling status pada channel inline (VA/QRIS/OTC) sebelum frontend mengarahkan ke `redirectUrl`. |
-| `POST` | `/api/v1/checkout/{checkoutToken}/attempts` | Memilih atau mengganti `PaymentChannel` saat `Payment` masih `PENDING`. Payload: `{ "channelCode": "E2PAY_BCA_VA" }`. Menjalankan best-effort cancel pada attempt `PENDING` sebelumnya, lalu membuat `PaymentAttempt` baru. Mengembalikan `instruction` terstandar (`type`: `VA_NUMBER` \| `QR_STRING` \| `PAYMENT_CODE` \| `REDIRECT_URL` \| `FORM_POST`, `payload`). Khusus `CREDIT_CARD` selalu `FORM_POST`/`REDIRECT_URL` (zero PAN/CVV). |
+| `GET` | `/api/v1/checkout/{checkoutToken}` | Detail tagihan (`referenceId`, `externalOrderId`, `tenantName`, `environment`, `amount`, `currency`, `description`, `status`, `expiresAt`, `resultUrl`, `paidAt`), `activeAttempt` (dengan `instruction`), dan `availableChannels` dikelompokkan berdasarkan `category` (`VA`, `QRIS`, `EWALLET`, `OTC`, `CARD`, `IB`, `BNPL`) dari `PaymentChannel` aktif milik `Payment.paymentGateway` yang memenuhi batas `minAmount`/`maxAmount`. Juga digunakan untuk polling status pada channel inline (VA/QRIS/OTC) sebelum frontend mengarahkan ke `resultUrl`. |
+| `POST` | `/api/v1/checkout/{checkoutToken}/channel` | Memilih atau mengganti `PaymentChannel` saat `Payment` masih `PENDING`. Payload: `{ "channelCode": "E2PAY_BCA_VA" }`. Menjalankan best-effort cancel pada attempt `PENDING` sebelumnya, lalu membuat `PaymentAttempt` baru. Mengembalikan `instruction` terstandar (`type`: `VA_NUMBER` \| `QR_STRING` \| `PAYMENT_CODE` \| `REDIRECT_URL` \| `FORM_POST`, `payload`). Khusus `CREDIT_CARD` selalu `FORM_POST`/`REDIRECT_URL` (zero PAN/CVV). |
 
 ---
 
@@ -173,7 +173,7 @@ Rate-limited (`throttle:60,1`), tanpa Bearer token, menggunakan capability `chec
 | Method | Endpoint | Deskripsi |
 |---|---|---|
 | `POST` | `/api/v1/gateways/{gatewayCode}/webhook` | Menerima S2S notify/callback dari payment gateway (mis. `e2pay`). Mencatat audit log di `gateway_webhooks`, memverifikasi kecocokan `{gatewayCode}`, signature (`skey` + `domain`), nominal, & mata uang, lalu memperbarui `PaymentAttempt` & `Payment` dan mengembalikan ACK spesifik protokol gateway (`CBTOKEN:MPSTATOK` untuk E2Pay `nbcb=1`, atau `200 OK` + POST `treq=1` untuk `nbcb=2`). |
-| `GET` / `POST` | `/api/v1/gateways/{gatewayCode}/redirect` | Menerima browser redirect (`POST` atau `GET`) dari halaman payment gateway (mis. E2Pay Hosted CC / E-Wallet redirect), memverifikasi signature & mengirim ACK (`treq=1` bila diperlukan), lalu mengarahkan browser via HTTP `303 See Other` (`GET`) ke `redirect_url` milik `Tenant` (`?referenceId=...&externalOrderId=...&status=...`) bila `Payment` sudah `PAID`/terminal, atau kembali ke Hosted Payment Page SIG Pay bila `Payment` masih `PENDING`. |
+| `GET` / `POST` | `/api/v1/gateways/{gatewayCode}/redirect` | Menerima browser redirect (`POST` atau `GET`) dari halaman payment gateway (mis. E2Pay Hosted CC / E-Wallet redirect), memverifikasi signature & mengirim ACK (`treq=1` bila diperlukan), lalu mengarahkan browser via HTTP `303 See Other` (`GET`) ke `result_url` milik `Tenant` (`?referenceId=...&externalOrderId=...&status=...`) bila `Payment` sudah `PAID`/terminal, atau kembali ke Hosted Payment Page SIG Pay bila `Payment` masih `PENDING`. |
 
 ---
 
@@ -200,9 +200,9 @@ Seluruh endpoint `GET` koleksi mendukung query pagination standar (`page`, `perP
 | **Gateway** | `GET` | `/api/v1/admin/payment-channels` | `gateways.view` | Daftar `PaymentChannel` (filter `paymentGatewayId`, `category`, `isActive`, `search`). |
 | **Gateway** | `PUT` | `/api/v1/admin/payment-channels/{id}/status` | `gateways.manage` | Toggle operasional `{ "isActive": true \| false }`. |
 | **Tenant** | `GET` | `/api/v1/admin/tenants` | `tenants.view` | Filter `environment`, `paymentGatewayId`, `isActive`, `search` (`name`/`appId`). Tanpa `secretKey`. |
-| **Tenant** | `POST` | `/api/v1/admin/tenants` | `tenants.manage` | Wajib `name`, `appId` (unique, immutable), `environment` (`sandbox`\|`production`), `paymentGatewayId` (aktif & kredensial `.env` untuk `environment` terisi, jika tidak → `422`). Opsional `webhookUrl`, `redirectUrl`, `isActive`. Mengembalikan `apiKey` (`sig_*`) & `secretKey` **hanya sekali**. |
+| **Tenant** | `POST` | `/api/v1/admin/tenants` | `tenants.manage` | Wajib `name`, `appId` (unique, immutable), `environment` (`sandbox`\|`production`), `paymentGatewayId` (aktif & kredensial `.env` untuk `environment` terisi, jika tidak → `422`). Opsional `webhookUrl`, `resultUrl`, `isActive`. Mengembalikan `apiKey` (`sig_*`) & `secretKey` **hanya sekali**. |
 | **Tenant** | `GET` | `/api/v1/admin/tenants/{id}` | `tenants.view` | Detail `Tenant` + `paymentGateway`, tanpa `secretKey`. |
-| **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}` | `tenants.manage` | Partial update `name`, `environment` (mutable), `paymentGatewayId` (mutable), `webhookUrl`, `redirectUrl` (`appId` immutable; `isActive` eksklusif di `/{id}/status`; memvalidasi kesiapan kredensial `.env` & status aktif gateway saat `environment` atau `paymentGatewayId` berubah). |
+| **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}` | `tenants.manage` | Partial update `name`, `environment` (mutable), `paymentGatewayId` (mutable), `webhookUrl`, `resultUrl` (`appId` immutable; `isActive` eksklusif di `/{id}/status`; memvalidasi kesiapan kredensial `.env` & status aktif gateway saat `environment` atau `paymentGatewayId` berubah). |
 | **Tenant** | `PUT` | `/api/v1/admin/tenants/{id}/status` | `tenants.manage` | Payload `{ "isActive": true \| false }`. |
 | **Tenant** | `POST` | `/api/v1/admin/tenants/{id}/rotate-keys` | `tenants.manage` | Immediate revocation atomik, mengembalikan `{ id, appId, environment, apiKey, secretKey, rotatedAt }` **hanya sekali**. |
 | **Payment** | `GET` | `/api/v1/admin/payments` | `payments.view` | Filter: `tenantId`, `paymentGatewayId`, `environment`, `status`, `anomalyFlag`, `search` (`referenceId`/`externalOrderId`). |

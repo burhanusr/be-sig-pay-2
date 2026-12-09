@@ -8,11 +8,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Gateway\Data\GatewayCancelRequest;
 use Modules\Gateway\Services\GatewayService;
-use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\Payment;
-use Modules\Payment\Models\PaymentAttempt;
 use Modules\Tenant\Models\Tenant;
 use Modules\Tenant\Services\TenantService;
 use Throwable;
@@ -38,34 +36,37 @@ class PaymentService
         $idempotencyHash = $this->computeIdempotencyHash($dto);
 
         $existing = $this->findByIdempotencyKey($tenant, $idempotencyKey);
+
         if ($existing !== null) {
             $this->assertIdempotencyHashMatches($existing, $idempotencyHash);
-            $existing->loadMissing('latestAttempt');
 
             return ['payment' => $existing, 'created' => false];
         }
 
-        $redirectUrl = $dto['redirectUrl'] ?? $this->tenantService->resolveRedirectUrl($tenant);
-        if (!is_string($redirectUrl) || trim($redirectUrl) === '') {
+        $resultUrl = $dto['resultUrl'] ?? $this->tenantService->resolveResultUrl($tenant);
+
+        if (!is_string($resultUrl) || trim($resultUrl) === '') {
             throw new BusinessException(
-                'A redirectUrl is required either in the request or on the tenant configuration.',
+                'A resultUrl is required either in the request or on the tenant configuration.',
                 422,
-                'REDIRECT_URL_REQUIRED',
+                'RESULT_URL_REQUIRED',
             );
         }
+
+        $cancelUrl = $dto['cancelUrl'] ?? $this->tenantService->resolveCancelUrl($tenant) ?? $resultUrl;
 
         $paymentGateway = $this->gatewayService->findGatewayOrFail($tenant->payment_gateway_id);
         $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $tenant->environment);
 
         try {
-            $payment = DB::transaction(function () use ($tenant, $paymentGateway, $idempotencyKey, $idempotencyHash, $redirectUrl, $dto): Payment {
+            $payment = DB::transaction(function () use ($tenant, $paymentGateway, $idempotencyKey, $idempotencyHash, $resultUrl, $cancelUrl, $dto): Payment {
                 $expiresAt = now()->addMinutes((int) config('sigpay.payment.default_expiry_minutes', 1440));
 
                 return Payment::create([
                     'tenant_id' => $tenant->id,
                     'payment_gateway_id' => $paymentGateway->id,
                     'environment' => $tenant->environment,
-                    'reference_id' => 'PAY-'.Str::ulid()->toBase32(),
+                    'reference_id' => 'PAY-' . Str::ulid()->toBase32(),
                     'external_order_id' => $dto['externalOrderId'],
                     'idempotency_key' => $idempotencyKey,
                     'idempotency_hash' => $idempotencyHash,
@@ -79,12 +80,11 @@ class PaymentService
                     'customer_email' => $dto['customer']['email'],
                     'customer_phone' => $dto['customer']['phone'],
                     'metadata' => $dto['metadata'] ?? null,
-                    'redirect_url' => $redirectUrl,
+                    'result_url' => $resultUrl,
+                    'cancel_url' => $cancelUrl,
                     'expires_at' => $expiresAt,
                 ]);
             });
-
-            $payment->loadMissing('latestAttempt');
 
             return ['payment' => $payment, 'created' => true];
         } catch (QueryException $e) {
@@ -92,7 +92,6 @@ class PaymentService
                 $existing = $this->findByIdempotencyKey($tenant, $idempotencyKey);
                 if ($existing !== null) {
                     $this->assertIdempotencyHashMatches($existing, $idempotencyHash);
-                    $existing->loadMissing('latestAttempt');
 
                     return ['payment' => $existing, 'created' => false];
                 }
@@ -105,7 +104,6 @@ class PaymentService
     public function findForTenant(Tenant $tenant, string $referenceId): Payment
     {
         $payment = Payment::query()
-            ->with('latestAttempt')
             ->where('tenant_id', $tenant->id)
             ->where('reference_id', $referenceId)
             ->first();
@@ -140,16 +138,9 @@ class PaymentService
 
             $previousStatus = $payment->status;
 
-            $pendingAttempt = PaymentAttempt::query()
-                ->with(['paymentGateway', 'paymentChannel'])
-                ->where('payment_id', $payment->id)
-                ->where('status', PaymentAttemptStatus::PENDING->value)
-                ->latest()
-                ->lockForUpdate()
-                ->first();
-
-            if ($pendingAttempt !== null) {
-                $this->cancelPendingAttemptBestEffort($payment, $pendingAttempt);
+            if ($payment->payment_channel_id !== null) {
+                $payment->loadMissing(['paymentGateway', 'paymentChannel']);
+                $this->cancelGatewayPaymentBestEffort($payment);
             }
 
             $payment->update([
@@ -161,37 +152,28 @@ class PaymentService
                 PaymentStatusChanged::dispatch($payment->fresh(), $previousStatus, PaymentStatus::CANCELLED);
             });
 
-            return $payment->fresh(['latestAttempt']);
+            return $payment->fresh();
         });
     }
 
-    private function cancelPendingAttemptBestEffort(Payment $payment, PaymentAttempt $attempt): void
+    private function cancelGatewayPaymentBestEffort(Payment $payment): void
     {
-        $cancelled = false;
-
         try {
-            $adapter = $this->gatewayService->adapterFor($attempt->paymentGateway);
-            $result = $adapter->cancel(
-                $attempt->paymentGateway,
+            $adapter = $this->gatewayService->adapterFor($payment->paymentGateway);
+            $adapter->cancel(
+                $payment->paymentGateway,
                 new GatewayCancelRequest(
-                    gatewayOrderId: $attempt->gateway_order_id,
-                    gatewayReferenceId: $attempt->gateway_reference_id,
-                    channelCode: $attempt->channel_code,
-                    channelCategory: $attempt->paymentChannel?->category,
-                    amount: $attempt->amount,
+                    gatewayOrderId: $payment->reference_id,
+                    gatewayReferenceId: $payment->gateway_reference_id,
+                    channelCode: $payment->channel_code,
+                    channelCategory: $payment->paymentChannel?->category,
+                    amount: $payment->amount,
                 ),
                 $payment->environment,
             );
-
-            $cancelled = $result->cancelled;
         } catch (Throwable) {
-            $cancelled = false;
+            // Best-effort gateway void
         }
-
-        $attempt->update([
-            'status' => $cancelled ? PaymentAttemptStatus::CANCELLED : PaymentAttemptStatus::SUPERSEDED,
-            'cancelled_at' => now(),
-        ]);
     }
 
     private function findByIdempotencyKey(Tenant $tenant, string $idempotencyKey): ?Payment
@@ -212,7 +194,8 @@ class PaymentService
             'amount' => (int) $dto['amount'],
             'currency' => (string) ($dto['currency'] ?? 'IDR'),
             'description' => $dto['description'] ?? null,
-            'redirectUrl' => $dto['redirectUrl'] ?? null,
+            'resultUrl' => $dto['resultUrl'] ?? null,
+            'cancelUrl' => $dto['cancelUrl'] ?? null,
             'customer' => [
                 'name' => (string) $dto['customer']['name'],
                 'email' => (string) $dto['customer']['email'],

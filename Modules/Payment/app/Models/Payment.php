@@ -6,8 +6,8 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentChannel;
 use Modules\Gateway\Models\PaymentGateway;
 use Modules\Payment\Enums\PaymentAnomalyFlag;
 use Modules\Payment\Enums\PaymentStatus;
@@ -21,12 +21,18 @@ class Payment extends Model
     protected $fillable = [
         'tenant_id',
         'payment_gateway_id',
+        'payment_channel_id',
         'environment',
         'reference_id',
         'external_order_id',
         'idempotency_key',
         'idempotency_hash',
         'checkout_token',
+        'channel_code',
+        'gateway_reference_id',
+        'instruction_type',
+        'instruction_payload',
+        'raw_gateway_response',
         'amount',
         'currency',
         'description',
@@ -36,7 +42,8 @@ class Payment extends Model
         'customer_email',
         'customer_phone',
         'metadata',
-        'redirect_url',
+        'result_url',
+        'cancel_url',
         'expires_at',
         'paid_at',
         'cancelled_at',
@@ -50,6 +57,8 @@ class Payment extends Model
             'status' => PaymentStatus::class,
             'anomaly_flag' => PaymentAnomalyFlag::class,
             'metadata' => 'array',
+            'instruction_payload' => 'array',
+            'raw_gateway_response' => 'array',
             'expires_at' => 'datetime',
             'paid_at' => 'datetime',
             'cancelled_at' => 'datetime',
@@ -66,14 +75,9 @@ class Payment extends Model
         return $this->belongsTo(PaymentGateway::class, 'payment_gateway_id');
     }
 
-    public function attempts(): HasMany
+    public function paymentChannel(): BelongsTo
     {
-        return $this->hasMany(PaymentAttempt::class);
-    }
-
-    public function latestAttempt(): HasOne
-    {
-        return $this->hasOne(PaymentAttempt::class)->latestOfMany();
+        return $this->belongsTo(PaymentChannel::class, 'payment_channel_id');
     }
 
     public function webhookDeliveries(): HasMany

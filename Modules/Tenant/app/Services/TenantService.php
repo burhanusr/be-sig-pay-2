@@ -79,16 +79,18 @@ class TenantService
         $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $environment);
 
         $keys = $this->generateKeyPair();
+        $appId = !empty($dto['appId']) ? (string) $dto['appId'] : $this->generateUniqueAppId((string) $dto['name']);
 
         $tenant = Tenant::create([
             'name' => $dto['name'],
-            'app_id' => $dto['appId'],
+            'app_id' => $appId,
             'environment' => $environment,
             'payment_gateway_id' => $paymentGateway->id,
             'api_key' => $keys['apiKey'],
             'secret_key' => $keys['secretKey'],
             'webhook_url' => $dto['webhookUrl'] ?? null,
-            'redirect_url' => $dto['redirectUrl'] ?? null,
+            'result_url' => $dto['resultUrl'] ?? null,
+            'cancel_url' => $dto['cancelUrl'] ?? $dto['resultUrl'] ?? null,
             'is_active' => $dto['isActive'] ?? true,
         ]);
 
@@ -122,7 +124,8 @@ class TenantService
             'name' => 'name',
             'paymentGatewayId' => 'payment_gateway_id',
             'webhookUrl' => 'webhook_url',
-            'redirectUrl' => 'redirect_url',
+            'resultUrl' => 'result_url',
+            'cancelUrl' => 'cancel_url',
         ];
 
         $updates = [];
@@ -190,7 +193,25 @@ class TenantService
 
     private function generateKey(string $prefix, int $length): string
     {
-        return $prefix.Str::random($length);
+        return $prefix . Str::random($length);
+    }
+
+    private function generateUniqueAppId(string $name): string
+    {
+        $baseSlug = Str::slug($name);
+        if ($baseSlug === '') {
+            $baseSlug = 'tenant';
+        }
+
+        $baseSlug = substr($baseSlug, 0, 56);
+        $candidate = $baseSlug;
+
+        while (Tenant::query()->where('app_id', $candidate)->exists()) {
+            $suffix = Str::lower(Str::random(5));
+            $candidate = substr($baseSlug, 0, 58).'-'.$suffix;
+        }
+
+        return $candidate;
     }
 
     /**
@@ -249,7 +270,7 @@ class TenantService
         }
 
         $secretKey = (string) $tenant->secret_key;
-        $canonicalPayload = strtoupper($method)."\n".$path."\n".$timestamp."\n".hash('sha256', $rawBody);
+        $canonicalPayload = strtoupper($method) . "\n" . $path . "\n" . $timestamp . "\n" . hash('sha256', $rawBody);
         $expectedSignature = hash_hmac('sha256', $canonicalPayload, $secretKey);
 
         if (!hash_equals($expectedSignature, strtolower($signature))) {
@@ -287,8 +308,13 @@ class TenantService
         return $tenant->webhook_url;
     }
 
-    public function resolveRedirectUrl(Tenant $tenant): ?string
+    public function resolveResultUrl(Tenant $tenant): ?string
     {
-        return $tenant->redirect_url;
+        return $tenant->result_url;
+    }
+
+    public function resolveCancelUrl(Tenant $tenant): ?string
+    {
+        return $tenant->cancel_url ?? $tenant->result_url;
     }
 }

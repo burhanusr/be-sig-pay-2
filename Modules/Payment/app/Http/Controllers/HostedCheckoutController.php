@@ -32,4 +32,11 @@ class HostedCheckoutController extends Controller
 
         return response()->success((new HostedCheckoutResource($checkout))->resolve($request));
     }
+
+    public function cancel(Request $request, string $checkoutToken): JsonResponse
+    {
+        $checkout = $this->hostedCheckoutService->cancel($checkoutToken);
+
+        return response()->success((new HostedCheckoutResource($checkout))->resolve($request));
+    }
 }

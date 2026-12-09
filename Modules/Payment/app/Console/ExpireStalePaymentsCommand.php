@@ -9,7 +9,7 @@ class ExpireStalePaymentsCommand extends Command
 {
     protected $signature = 'payments:expire-stale';
 
-    protected $description = 'Expire stale pending payments and their remaining pending attempts';
+    protected $description = 'Expire stale pending payments';
 
     public function handle(ReconciliationService $reconciliationService): int
     {

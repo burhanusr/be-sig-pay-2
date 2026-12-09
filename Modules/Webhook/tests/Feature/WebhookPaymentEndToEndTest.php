@@ -57,7 +57,7 @@ class WebhookPaymentEndToEndTest extends TestCase
             'api_key' => $this->sandboxApiKey,
             'secret_key' => $this->sandboxSecretKey,
             'webhook_url' => 'https://example.com/webhooks/sigpay',
-            'redirect_url' => 'https://e2e-tenant.test/return',
+            'result_url' => 'https://e2e-tenant.test/return',
             'is_active' => true,
         ]);
     }
@@ -100,7 +100,7 @@ class WebhookPaymentEndToEndTest extends TestCase
             'amount' => 150000,
             'currency' => 'IDR',
             'description' => 'E2E Webhook Test Payment',
-            'redirectUrl' => 'https://e2e-tenant.test/return',
+            'resultUrl' => 'https://e2e-tenant.test/return',
             'customer' => [
                 'name' => 'Jane Doe',
                 'email' => 'jane@example.com',
@@ -126,13 +126,13 @@ class WebhookPaymentEndToEndTest extends TestCase
         $checkoutToken = $payment->checkout_token;
 
         // 2. Customer selects E2PAY_BCA_VA on Hosted Checkout (E2Pay Sandbox Direct Server)
-        $selectResponse = $this->postJson("/api/v1/checkout/{$checkoutToken}/attempts", [
+        $selectResponse = $this->postJson("/api/v1/checkout/{$checkoutToken}/channel", [
             'channelCode' => 'E2PAY_BCA_VA',
         ]);
         $selectResponse->assertOk()
-            ->assertJsonPath('data.activeAttempt.channelCode', 'E2PAY_BCA_VA');
+            ->assertJsonPath('data.channelCode', 'E2PAY_BCA_VA');
 
-        $gatewayOrderId = (string) $selectResponse->json('data.activeAttempt.gatewayOrderId');
+        $gatewayOrderId = (string) $referenceId;
 
         // 3. E2Pay sends inbound webhook (status 00 = PAID) -> triggers PaymentStatusChanged -> WebhookDelivery
         $e2payWebhook = [
@@ -199,7 +199,7 @@ class WebhookPaymentEndToEndTest extends TestCase
 
         $detailResponse->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonCount(1, 'data.attempts')
+            ->assertJsonPath('data.channelCode', 'E2PAY_BCA_VA')
             ->assertJsonCount(1, 'data.webhookDeliveries')
             ->assertJsonPath('data.webhookDeliveries.0.event', WebhookEvent::PAYMENT_PAID->value)
             ->assertJsonPath('data.webhookDeliveries.0.targetUrl', 'https://example.com/webhooks/sigpay')
@@ -208,7 +208,7 @@ class WebhookPaymentEndToEndTest extends TestCase
             ->assertJsonPath('data.webhookDeliveries.0.attemptCount', 1)
             ->assertJsonStructure([
                 'data' => [
-                    'attempts',
+                    'channelCode',
                     'webhookDeliveries' => [
                         '*' => [
                             'id',

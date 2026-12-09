@@ -449,7 +449,7 @@
                         ],
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n  \"name\": \"SIG Connect\",\n  \"appId\": \"sig-connect\",\n  \"environment\": \"sandbox\",\n  \"paymentGatewayId\": \"{{gatewayId}}\",\n  \"webhookUrl\": \"https://connect.siglab.co.id/api/webhooks/sig-pay\",\n  \"redirectUrl\": \"https://connect.siglab.co.id/orders/result\",\n  \"isActive\": true\n}"
+                            "raw": "{\n  \"name\": \"SIG Connect\",\n  \"appId\": \"sig-connect\",\n  \"environment\": \"sandbox\",\n  \"paymentGatewayId\": \"{{gatewayId}}\",\n  \"webhookUrl\": \"https://connect.siglab.co.id/api/webhooks/sig-pay\",\n  \"resultUrl\": \"https://connect.siglab.co.id/orders/result\",\n  \"isActive\": true\n}"
                         },
                         "url": {
                             "raw": "{{baseUrl}}/api/v1/admin/tenants",
@@ -499,7 +499,7 @@
                         ],
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n  \"name\": \"SIG Connect\",\n  \"environment\": \"sandbox\",\n  \"paymentGatewayId\": \"{{gatewayId}}\",\n  \"webhookUrl\": \"https://connect.siglab.co.id/api/webhooks/sig-pay\",\n  \"redirectUrl\": \"https://connect.siglab.co.id/orders/result\"\n}"
+                            "raw": "{\n  \"name\": \"SIG Connect\",\n  \"environment\": \"sandbox\",\n  \"paymentGatewayId\": \"{{gatewayId}}\",\n  \"webhookUrl\": \"https://connect.siglab.co.id/api/webhooks/sig-pay\",\n  \"resultUrl\": \"https://connect.siglab.co.id/orders/result\"\n}"
                         },
                         "url": {
                             "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}",
@@ -642,7 +642,7 @@
                         ],
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n  \"externalOrderId\": \"INV-SIGC-2026-0001\",\n  \"amount\": 500000,\n  \"currency\": \"IDR\",\n  \"description\": \"Pembayaran Uji Lab #0001\",\n  \"redirectUrl\": \"https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result\",\n  \"customer\": {\n    \"name\": \"Budi Santoso\",\n    \"email\": \"budi@example.com\",\n    \"phone\": \"081298765432\"\n  },\n  \"metadata\": {\n    \"invoiceNo\": \"INV-SIGC-2026-0001\"\n  }\n}"
+                            "raw": "{\n  \"externalOrderId\": \"INV-SIGC-2026-0001\",\n  \"amount\": 500000,\n  \"currency\": \"IDR\",\n  \"description\": \"Pembayaran Uji Lab #0001\",\n  \"resultUrl\": \"https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result\",\n  \"customer\": {\n    \"name\": \"Budi Santoso\",\n    \"email\": \"budi@example.com\",\n    \"phone\": \"081298765432\"\n  },\n  \"metadata\": {\n    \"invoiceNo\": \"INV-SIGC-2026-0001\"\n  }\n}"
                         },
                         "url": {
                             "raw": "{{baseUrl}}/api/v1/payments",
@@ -725,14 +725,14 @@
                             "raw": "{\n  \"channelCode\": \"E2PAY_BCA_VA\"\n}"
                         },
                         "url": {
-                            "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/attempts",
+                            "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/channel",
                             "host": ["{{baseUrl}}"],
                             "path": [
                                 "api",
                                 "v1",
                                 "checkout",
                                 "{{checkoutToken}}",
-                                "attempts"
+                                "channel"
                             ]
                         }
                     }

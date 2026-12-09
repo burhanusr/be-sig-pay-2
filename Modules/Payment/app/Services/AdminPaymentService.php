@@ -74,9 +74,7 @@ class AdminPaymentService
             ->with([
                 'tenant',
                 'paymentGateway',
-                'attempts' => fn ($query) => $query->orderBy('created_at', 'desc'),
-                'attempts.paymentGateway',
-                'attempts.paymentChannel',
+                'paymentChannel',
                 'webhookDeliveries' => fn ($query) => $query->orderBy('created_at', 'desc'),
             ])
             ->findOrFail($id);
@@ -112,7 +110,8 @@ class AdminPaymentService
                     'phone' => $customer['phone'] ?? '081298765432',
                 ],
                 'description' => $dto['description'] ?? 'Admin Sandbox Demo Payment',
-                'redirectUrl' => $dto['redirectUrl'] ?? null,
+                'resultUrl' => $dto['resultUrl'] ?? null,
+                'cancelUrl' => $dto['cancelUrl'] ?? null,
             ],
         );
 
@@ -122,7 +121,7 @@ class AdminPaymentService
     public function sync(string $id): Payment
     {
         $payment = Payment::query()
-            ->with(['latestAttempt.paymentGateway', 'latestAttempt.payment'])
+            ->with(['paymentGateway'])
             ->findOrFail($id);
 
         if ($payment->status === PaymentStatus::PAID) {
@@ -133,17 +132,15 @@ class AdminPaymentService
             );
         }
 
-        $attempt = $payment->latestAttempt;
-
-        if ($attempt === null) {
+        if ($payment->channel_code === null || $payment->paymentGateway === null) {
             throw new BusinessException(
-                'Payment has no attempt to sync.',
+                'Payment has no selected channel to sync.',
                 422,
-                'NO_ATTEMPT_TO_SYNC',
+                'NO_CHANNEL_TO_SYNC',
             );
         }
 
-        $this->reconciliationService->reconcileAttempt($attempt);
+        $this->reconciliationService->reconcilePayment($payment);
 
         return $this->findOrFail($payment->id);
     }

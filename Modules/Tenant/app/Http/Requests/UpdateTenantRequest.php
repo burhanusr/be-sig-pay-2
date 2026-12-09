@@ -21,7 +21,8 @@ class UpdateTenantRequest extends FormRequest
             'environment' => ['sometimes', 'required', 'string', 'in:sandbox,production'],
             'paymentGatewayId' => ['sometimes', 'required', 'uuid'],
             'webhookUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
-            'redirectUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
+            'resultUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
+            'cancelUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
         ];
     }
 }

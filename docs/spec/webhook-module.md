@@ -24,7 +24,7 @@ Align the `Webhook` module with the redesigned `Gateway`, `Tenant`, and `Payment
 ## Implementation Decisions
 
 - **Database schema (`webhook_deliveries`):** `id` (UUID PK), `payment_id` (UUID FK → `payments.id`), `tenant_id` (UUID FK → `tenants.id`), `event` (`WebhookEvent`: `payment.paid`, `payment.expired`, `payment.cancelled`, `payment.failed`), `target_url` (string), `payload` (JSON), `signature` (string), `http_status` (nullable int), `response_body` (nullable text, truncated safely for storage), `attempt_count` (int unsigned, default 0), `next_retry_at` (nullable timestamp), `status` (`WebhookDeliveryStatus`: `PENDING`, `SUCCESS`, `FAILED`), timestamps.
-- **Payload vocabulary update:** Replace legacy `paymentChannel` field with `gatewayCode` (from `Payment.paymentGateway.code`) and `channelCode` (from paid/latest `PaymentAttempt.channel_code`, nullable if expired/cancelled before any attempt).
+- **Payload vocabulary update:** Replace legacy `paymentChannel` field with `gatewayCode` (from `Payment.paymentGateway.code`) and `channelCode` (from `Payment.channel_code`, nullable if expired/cancelled before channel selection).
 - **Event listener & signing:**
   - `EnqueueWebhookOnPaymentStatusChanged` handles `PaymentStatusChanged`, resolves `webhook_url` and signature via `TenantService` (never accessing raw secrets directly), creates 1 `WebhookDelivery` (`PENDING`), and dispatches `DeliverTenantWebhookJob`.
 - **Retry policy & manual retry:**

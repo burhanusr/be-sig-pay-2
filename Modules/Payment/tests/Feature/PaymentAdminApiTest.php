@@ -76,7 +76,7 @@ class PaymentAdminApiTest extends TestCase
             'payment_gateway_id' => $this->gateway->id,
             'api_key' => 'sig_adminsb123456789012345678901234',
             'secret_key' => 'sk_adminsbsecret123456789012345678901234567890',
-            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'result_url' => 'https://sandbox.connect.sig.co.id/payment/result',
             'is_active' => true,
         ]);
 
@@ -87,7 +87,7 @@ class PaymentAdminApiTest extends TestCase
             'payment_gateway_id' => $this->gateway->id,
             'api_key' => 'sig_adminprod1234567890123456789012',
             'secret_key' => 'sk_adminprodsecret1234567890123456789012345678',
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'is_active' => true,
         ]);
     }
@@ -122,7 +122,7 @@ class PaymentAdminApiTest extends TestCase
             'customer_name' => 'Budi',
             'customer_email' => 'budi@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'result_url' => 'https://sandbox.connect.sig.co.id/payment/result',
             'expires_at' => now()->addHour(),
         ]);
 
@@ -142,7 +142,7 @@ class PaymentAdminApiTest extends TestCase
             'customer_name' => 'Siti',
             'customer_email' => 'siti@example.com',
             'customer_phone' => '081299887755',
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'expires_at' => now()->subHour(),
         ]);
 
@@ -163,6 +163,8 @@ class PaymentAdminApiTest extends TestCase
         $payment = Payment::create([
             'tenant_id' => $this->sandboxTenant->id,
             'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $this->vaChannel->id,
+            'channel_code' => $this->vaChannel->code,
             'environment' => Environment::SANDBOX,
             'reference_id' => 'PAY-SHOW-001',
             'external_order_id' => 'ORD-SHOW-001',
@@ -175,30 +177,18 @@ class PaymentAdminApiTest extends TestCase
             'customer_name' => 'Budi',
             'customer_email' => 'budi@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
-            'expires_at' => now()->addHour(),
-        ]);
-
-        PaymentAttempt::create([
-            'payment_id' => $payment->id,
-            'payment_gateway_id' => $this->gateway->id,
-            'payment_channel_id' => $this->vaChannel->id,
-            'gateway_order_id' => 'ATT-SHOW-001',
-            'channel_code' => $this->vaChannel->code,
-            'amount' => 150000,
-            'currency' => 'IDR',
-            'status' => PaymentAttemptStatus::PENDING,
             'instruction_type' => 'VA_NUMBER',
             'instruction_payload' => ['vaNumber' => '123456'],
+            'result_url' => 'https://sandbox.connect.sig.co.id/payment/result',
             'expires_at' => now()->addHour(),
         ]);
 
         $this->getJson("/api/v1/admin/payments/{$payment->id}")
             ->assertOk()
             ->assertJsonPath('data.referenceId', 'PAY-SHOW-001')
-            ->assertJsonPath('data.attempts.0.gatewayOrderId', 'ATT-SHOW-001')
-            ->assertJsonPath('data.attempts.0.paymentGateway.code', 'e2pay_default')
-            ->assertJsonPath('data.attempts.0.paymentChannel.code', 'E2PAY_BCA_VA');
+            ->assertJsonPath('data.channelCode', 'E2PAY_BCA_VA')
+            ->assertJsonPath('data.paymentGateway.code', 'e2pay_default')
+            ->assertJsonPath('data.paymentChannel.code', 'E2PAY_BCA_VA');
 
         $this->getJson('/api/v1/admin/payments/00000000-0000-0000-0000-000000000000')
             ->assertStatus(404);
@@ -273,7 +263,7 @@ class PaymentAdminApiTest extends TestCase
             'customer_name' => 'Budi',
             'customer_email' => 'budi@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'result_url' => 'https://sandbox.connect.sig.co.id/payment/result',
             'expires_at' => now()->addHour(),
         ]);
 
@@ -283,21 +273,14 @@ class PaymentAdminApiTest extends TestCase
         Sanctum::actingAs($this->createUserWithRole('operator'));
         $this->postJson("/api/v1/admin/payments/{$payment->id}/sync")
             ->assertStatus(422)
-            ->assertJsonPath('errorCode', 'NO_ATTEMPT_TO_SYNC');
+            ->assertJsonPath('errorCode', 'NO_CHANNEL_TO_SYNC');
 
-        PaymentAttempt::create([
-            'payment_id' => $payment->id,
-            'payment_gateway_id' => $this->gateway->id,
+        $payment->update([
             'payment_channel_id' => $this->vaChannel->id,
-            'gateway_order_id' => 'ATT-SYNC-001',
-            'gateway_reference_id' => $tranId,
             'channel_code' => $this->vaChannel->code,
-            'amount' => 150000,
-            'currency' => 'IDR',
-            'status' => PaymentAttemptStatus::PENDING,
+            'gateway_reference_id' => $tranId,
             'instruction_type' => 'VA_NUMBER',
             'instruction_payload' => ['vaNumber' => '123456'],
-            'expires_at' => now()->addHour(),
         ]);
 
         $this->postJson("/api/v1/admin/payments/{$payment->id}/sync")

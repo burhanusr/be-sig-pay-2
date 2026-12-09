@@ -17,7 +17,6 @@ class PaymentResource extends JsonResource
     public function toArray(Request $request): array
     {
         $checkoutBaseUrl = rtrim((string) config('sigpay.frontend_checkout_url', 'http://localhost:4200/checkout'), '/');
-        $latestAttempt = $this->relationLoaded('latestAttempt') ? $this->latestAttempt : null;
 
         return [
             'referenceId' => $this->reference_id,
@@ -28,13 +27,21 @@ class PaymentResource extends JsonResource
             'amount' => $this->amount,
             'currency' => $this->currency,
             'status' => $this->status->value,
+            'channelCode' => $this->channel_code,
+            'gatewayReferenceId' => $this->gateway_reference_id,
+            'instruction' => $this->instruction_type !== null
+                ? [
+                    'type' => $this->instruction_type,
+                    'payload' => $this->instruction_payload,
+                ]
+                : null,
             'description' => $this->description,
-            'redirectUrl' => $this->redirect_url,
+            'resultUrl' => $this->result_url,
+            'cancelUrl' => $this->cancel_url ?? $this->result_url,
             'metadata' => $this->metadata,
             'expiresAt' => $this->expires_at->toIso8601String(),
             'paidAt' => $this->paid_at?->toIso8601String(),
             'cancelledAt' => $this->cancelled_at?->toIso8601String(),
-            'activeAttempt' => $latestAttempt !== null ? (new PaymentAttemptResource($latestAttempt))->resolve($request) : null,
         ];
     }
 }

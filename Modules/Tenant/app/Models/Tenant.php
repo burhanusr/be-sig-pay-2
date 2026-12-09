@@ -20,7 +20,8 @@ class Tenant extends Model
         'api_key',
         'secret_key',
         'webhook_url',
-        'redirect_url',
+        'result_url',
+        'cancel_url',
         'is_active',
     ];
 

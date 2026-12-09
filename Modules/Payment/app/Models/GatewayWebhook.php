@@ -12,9 +12,8 @@ class GatewayWebhook extends Model
     use HasUuids;
 
     protected $fillable = [
-        'payment_attempt_id',
+        'payment_id',
         'gateway_code',
-        'gateway_order_id',
         'signature_valid',
         'headers',
         'payload',
@@ -32,8 +31,8 @@ class GatewayWebhook extends Model
         ];
     }
 
-    public function paymentAttempt(): BelongsTo
+    public function payment(): BelongsTo
     {
-        return $this->belongsTo(PaymentAttempt::class);
+        return $this->belongsTo(Payment::class);
     }
 }

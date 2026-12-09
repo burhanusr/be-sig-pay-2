@@ -9,13 +9,13 @@ class ReconcilePendingAttemptsCommand extends Command
 {
     protected $signature = 'payments:reconcile-pending';
 
-    protected $description = 'Reconcile pending payment attempts against external payment gateway status APIs';
+    protected $description = 'Reconcile pending payments against external payment gateway status APIs';
 
     public function handle(ReconciliationService $reconciliationService): int
     {
-        $count = $reconciliationService->reconcilePendingAttempts();
+        $count = $reconciliationService->reconcilePendingPayments();
 
-        $this->info("Reconciled {$count} pending payment attempt(s).");
+        $this->info("Reconciled {$count} pending payment(s).");
 
         return self::SUCCESS;
     }

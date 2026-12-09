@@ -26,7 +26,6 @@ class HostedCheckoutResource extends JsonResource
     {
         /** @var Payment $payment */
         $payment = $this->resource['payment'];
-        $activeAttempt = $payment->latestAttempt;
 
         return [
             'tenantName' => $payment->tenant?->name,
@@ -38,9 +37,24 @@ class HostedCheckoutResource extends JsonResource
             'description' => $payment->description,
             'status' => $payment->status->value,
             'expiresAt' => $payment->expires_at->toIso8601String(),
-            'redirectUrl' => $payment->redirect_url,
+            'paidAt' => $payment->paid_at?->toIso8601String(),
+            'cancelledAt' => $payment->cancelled_at?->toIso8601String(),
+            'resultUrl' => $payment->result_url,
+            'cancelUrl' => $payment->cancel_url,
             'isSandbox' => $payment->environment === Environment::SANDBOX,
-            'activeAttempt' => $activeAttempt !== null ? (new PaymentAttemptResource($activeAttempt))->resolve($request) : null,
+            'customer' => [
+                'name' => $payment->customer_name,
+                'email' => $payment->customer_email,
+                'phone' => $payment->customer_phone,
+            ],
+            'channelCode' => $payment->channel_code,
+            'gatewayReferenceId' => $payment->gateway_reference_id,
+            'instruction' => $payment->instruction_type !== null
+                ? [
+                    'type' => $payment->instruction_type,
+                    'payload' => $payment->instruction_payload,
+                ]
+                : null,
             'availablePaymentChannels' => $this->resource['availablePaymentChannels'],
         ];
     }

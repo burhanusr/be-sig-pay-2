@@ -22,6 +22,7 @@ class AdminPaymentResource extends JsonResource
             'id' => $this->id,
             'tenantId' => $this->tenant_id,
             'paymentGatewayId' => $this->payment_gateway_id,
+            'paymentChannelId' => $this->payment_channel_id,
             'environment' => $this->environment->value,
             'referenceId' => $this->reference_id,
             'externalOrderId' => $this->external_order_id,
@@ -31,11 +32,20 @@ class AdminPaymentResource extends JsonResource
             'currency' => $this->currency,
             'status' => $this->status->value,
             'anomalyFlag' => $this->anomaly_flag?->value,
+            'channelCode' => $this->channel_code,
+            'gatewayReferenceId' => $this->gateway_reference_id,
+            'instruction' => $this->instruction_type !== null
+                ? [
+                    'type' => $this->instruction_type,
+                    'payload' => $this->instruction_payload,
+                ]
+                : null,
             'customerName' => $this->customer_name,
             'customerEmail' => $this->customer_email,
             'customerPhone' => $this->customer_phone,
             'description' => $this->description,
-            'redirectUrl' => $this->redirect_url,
+            'resultUrl' => $this->result_url,
+            'cancelUrl' => $this->cancel_url ?? $this->result_url,
             'metadata' => $this->metadata,
             'expiresAt' => $this->expires_at?->toIso8601String(),
             'paidAt' => $this->paid_at?->toIso8601String(),
@@ -66,30 +76,17 @@ class AdminPaymentResource extends JsonResource
                     'driver' => $this->paymentGateway->driver->value,
                 ];
             }),
-            'attempts' => $this->whenLoaded('attempts', function () use ($request): array {
-                return $this->attempts->map(function ($attempt) use ($request): array {
-                    $data = (new PaymentAttemptResource($attempt))->resolve($request);
-                    $data['id'] = $attempt->id;
-                    $data['createdAt'] = $attempt->created_at?->toIso8601String();
-                    $data['paymentGateway'] = $attempt->relationLoaded('paymentGateway') && $attempt->paymentGateway !== null
-                        ? [
-                            'id' => $attempt->paymentGateway->id,
-                            'code' => $attempt->paymentGateway->code,
-                            'name' => $attempt->paymentGateway->name,
-                            'driver' => $attempt->paymentGateway->driver->value,
-                        ]
-                        : null;
-                    $data['paymentChannel'] = $attempt->relationLoaded('paymentChannel') && $attempt->paymentChannel !== null
-                        ? [
-                            'id' => $attempt->paymentChannel->id,
-                            'code' => $attempt->paymentChannel->code,
-                            'name' => $attempt->paymentChannel->name,
-                            'category' => $attempt->paymentChannel->category->value,
-                        ]
-                        : null;
+            'paymentChannel' => $this->whenLoaded('paymentChannel', function (): ?array {
+                if ($this->paymentChannel === null) {
+                    return null;
+                }
 
-                    return $data;
-                })->values()->all();
+                return [
+                    'id' => $this->paymentChannel->id,
+                    'code' => $this->paymentChannel->code,
+                    'name' => $this->paymentChannel->name,
+                    'category' => $this->paymentChannel->category->value,
+                ];
             }),
             'webhookDeliveries' => $this->whenLoaded('webhookDeliveries', function (): array {
                 return $this->webhookDeliveries->map(fn ($delivery): array => [

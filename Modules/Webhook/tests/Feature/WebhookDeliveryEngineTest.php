@@ -57,7 +57,13 @@ class WebhookDeliveryEngineTest extends TestCase
             'api_key' => 'sig_test_'.$suffix,
             'secret_key' => 'sandbox-secret-key-123456',
             'webhook_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
-            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
+            'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $this->vaChannel->id,
+            'channel_code' => $this->vaChannel->code,
+            'gateway_reference_id' => '900001',
+            'instruction_type' => 'VA_NUMBER',
+            'instruction_payload' => ['vaNumber' => '3901081299887766'],
+            'result_url' => 'https://sandbox.tenant.test/payment/result',
             'is_active' => true,
         ], $overrides));
     }
@@ -81,28 +87,15 @@ class WebhookDeliveryEngineTest extends TestCase
             'customer_name' => 'John Doe',
             'customer_email' => 'john@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
-            'paid_at' => now(),
-            'expires_at' => now()->addDay(),
-        ], $overrides));
-    }
-
-    private function createAttempt(Payment $payment, array $overrides = []): PaymentAttempt
-    {
-        return PaymentAttempt::create(array_merge([
-            'payment_id' => $payment->id,
             'payment_gateway_id' => $this->gateway->id,
             'payment_channel_id' => $this->vaChannel->id,
-            'gateway_order_id' => 'ATT-'.Str::upper(Str::random(12)),
-            'gateway_reference_id' => '900001',
             'channel_code' => $this->vaChannel->code,
-            'amount' => $payment->amount,
-            'currency' => $payment->currency,
-            'status' => PaymentAttemptStatus::PAID,
+            'gateway_reference_id' => '900001',
             'instruction_type' => 'VA_NUMBER',
             'instruction_payload' => ['vaNumber' => '3901081299887766'],
+            'result_url' => 'https://sandbox.tenant.test/payment/result',
             'paid_at' => now(),
-            'expires_at' => now()->addHour(),
+            'expires_at' => now()->addDay(),
         ], $overrides));
     }
 
@@ -112,7 +105,6 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $tenant = $this->createTenant();
         $payment = $this->createPayment($tenant);
-        $this->createAttempt($payment);
 
         event(new PaymentStatusChanged($payment, PaymentStatus::PENDING, PaymentStatus::PAID));
 
@@ -188,6 +180,8 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $tenant = $this->createTenant();
         $payment = $this->createPayment($tenant, [
+            'payment_channel_id' => null,
+            'channel_code' => null,
             'status' => PaymentStatus::EXPIRED,
             'paid_at' => null,
         ]);
@@ -224,7 +218,6 @@ class WebhookDeliveryEngineTest extends TestCase
             'idempotency_key' => 'idem-sbx-01',
             'checkout_token' => 'chk-sbx-01',
         ]);
-        $this->createAttempt($sandboxPayment);
 
         $prodPayment = $this->createPayment($prodTenant, [
             'environment' => Environment::PRODUCTION,
@@ -232,7 +225,6 @@ class WebhookDeliveryEngineTest extends TestCase
             'idempotency_key' => 'idem-prod-01',
             'checkout_token' => 'chk-prod-01',
         ]);
-        $this->createAttempt($prodPayment);
 
         event(new PaymentStatusChanged($sandboxPayment, PaymentStatus::PENDING, PaymentStatus::PAID));
         event(new PaymentStatusChanged($prodPayment, PaymentStatus::PENDING, PaymentStatus::PAID));

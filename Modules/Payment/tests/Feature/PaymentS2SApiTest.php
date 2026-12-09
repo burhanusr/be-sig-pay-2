@@ -11,11 +11,9 @@ use Modules\Gateway\Enums\Environment;
 use Modules\Gateway\Enums\GatewayDriver;
 use Modules\Gateway\Models\PaymentChannel;
 use Modules\Gateway\Models\PaymentGateway;
-use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\Payment;
-use Modules\Payment\Models\PaymentAttempt;
 use Modules\Tenant\Models\Tenant;
 use Tests\TestCase;
 
@@ -65,7 +63,7 @@ class PaymentS2SApiTest extends TestCase
             'payment_gateway_id' => $this->gateway->id,
             'api_key' => $this->apiKey,
             'secret_key' => $this->secretKey,
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'is_active' => true,
         ]);
     }
@@ -122,7 +120,7 @@ class PaymentS2SApiTest extends TestCase
             'amount' => 150000,
             'currency' => 'IDR',
             'description' => 'Lab test invoice',
-            'redirectUrl' => 'https://connect.sig.co.id/orders/ORD-2026-001/return',
+            'resultUrl' => 'https://connect.sig.co.id/orders/ORD-2026-001/return',
             'customer' => [
                 'name' => 'Budi Santoso',
                 'email' => 'budi@example.com',
@@ -147,8 +145,9 @@ class PaymentS2SApiTest extends TestCase
             ->assertJsonPath('data.amount', 150000)
             ->assertJsonPath('data.currency', 'IDR')
             ->assertJsonPath('data.status', 'PENDING')
-            ->assertJsonPath('data.redirectUrl', 'https://connect.sig.co.id/orders/ORD-2026-001/return')
-            ->assertJsonPath('data.activeAttempt', null);
+            ->assertJsonPath('data.resultUrl', 'https://connect.sig.co.id/orders/ORD-2026-001/return')
+            ->assertJsonPath('data.cancelUrl', 'https://connect.sig.co.id/payment/result')
+            ->assertJsonPath('data.channelCode', null);
 
         $data = $response->json('data');
         $this->assertStringStartsWith('PAY-', $data['referenceId']);
@@ -163,27 +162,28 @@ class PaymentS2SApiTest extends TestCase
     public function test_create_payment_falls_back_to_tenant_default_redirect_url(): void
     {
         $payload = $this->validPayload();
-        unset($payload['redirectUrl']);
+        unset($payload['resultUrl']);
 
         $this->signedPost('/api/v1/payments', $payload, [
             'X-Idempotency-Key' => 'idem-default-redirect',
         ])
             ->assertStatus(201)
-            ->assertJsonPath('data.redirectUrl', 'https://connect.sig.co.id/payment/result');
+            ->assertJsonPath('data.resultUrl', 'https://connect.sig.co.id/payment/result')
+            ->assertJsonPath('data.cancelUrl', 'https://connect.sig.co.id/payment/result');
     }
 
     public function test_create_payment_rejects_missing_effective_redirect_url_with_422(): void
     {
-        $this->tenant->update(['redirect_url' => null]);
+        $this->tenant->update(['result_url' => null, 'cancel_url' => null]);
 
         $payload = $this->validPayload();
-        unset($payload['redirectUrl']);
+        unset($payload['resultUrl']);
 
         $this->signedPost('/api/v1/payments', $payload, [
             'X-Idempotency-Key' => 'idem-missing-redirect',
         ])
             ->assertStatus(422)
-            ->assertJsonPath('errorCode', 'REDIRECT_URL_REQUIRED');
+            ->assertJsonPath('errorCode', 'RESULT_URL_REQUIRED');
     }
 
     public function test_create_payment_rejects_missing_or_sequential_customer_phone_with_422(): void
@@ -309,27 +309,18 @@ class PaymentS2SApiTest extends TestCase
             ->where('code', 'E2PAY_BCA_VA')
             ->firstOrFail();
 
-        $attempt = PaymentAttempt::create([
-            'payment_id' => $payment->id,
-            'payment_gateway_id' => $this->gateway->id,
+        $payment->update([
             'payment_channel_id' => $vaChannel->id,
-            'gateway_order_id' => 'ATT-01J000000000000000000001',
             'gateway_reference_id' => '99887766',
             'channel_code' => $vaChannel->code,
-            'amount' => $payment->amount,
-            'currency' => 'IDR',
-            'status' => PaymentAttemptStatus::PENDING,
             'instruction_type' => 'VA_NUMBER',
             'instruction_payload' => ['vaNumber' => '1234567890'],
-            'expires_at' => now()->addHour(),
         ]);
 
         $this->signedPost("/api/v1/payments/{$referenceId}/cancel")
             ->assertStatus(200)
             ->assertJsonPath('data.status', 'CANCELLED')
-            ->assertJsonPath('data.activeAttempt.status', 'CANCELLED');
-
-        $this->assertSame(PaymentAttemptStatus::CANCELLED, $attempt->fresh()->status);
+            ->assertJsonPath('data.channelCode', $vaChannel->code);
 
         Event::assertDispatched(PaymentStatusChanged::class, function (PaymentStatusChanged $event) use ($payment): bool {
             return $event->payment->id === $payment->id

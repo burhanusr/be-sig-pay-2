@@ -6,7 +6,6 @@ use App\Exceptions\BusinessException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Models\Payment;
 use Modules\Tenant\Services\TenantService;
@@ -115,7 +114,7 @@ class WebhookDeliveryService
             return null;
         }
 
-        $payment->loadMissing(['tenant', 'paymentGateway', 'attempts']);
+        $payment->loadMissing(['tenant', 'paymentGateway']);
         $tenant = $payment->tenant;
 
         $targetUrl = $this->tenantService->resolveWebhookUrl($tenant);
@@ -131,16 +130,7 @@ class WebhookDeliveryService
             return null;
         }
 
-        $paidAttempt = $payment->attempts
-            ->where('status', PaymentAttemptStatus::PAID)
-            ->sortByDesc('created_at')
-            ->first();
-
-        $latestAttempt = $payment->attempts
-            ->sortByDesc('created_at')
-            ->first();
-
-        $channelCode = $paidAttempt?->channel_code ?? $latestAttempt?->channel_code;
+        $channelCode = $payment->channel_code;
 
         $payload = [
             'event' => $webhookEvent->value,

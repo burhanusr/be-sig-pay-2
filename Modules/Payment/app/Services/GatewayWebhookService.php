@@ -9,12 +9,10 @@ use Modules\Gateway\Models\PaymentGateway;
 use Modules\Gateway\Services\GatewayService;
 use Modules\Payment\Enums\GatewayWebhookProcessingStatus;
 use Modules\Payment\Enums\PaymentAnomalyFlag;
-use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\GatewayWebhook;
 use Modules\Payment\Models\Payment;
-use Modules\Payment\Models\PaymentAttempt;
 use Modules\Tenant\Services\TenantService;
 
 class GatewayWebhookService
@@ -60,9 +58,9 @@ class GatewayWebhookService
             return $checkoutUrl;
         }
 
-        $redirectUrl = is_string($payment->redirect_url) && $payment->redirect_url !== ''
-            ? $payment->redirect_url
-            : $this->tenantService->resolveRedirectUrl($payment->tenant);
+        $redirectUrl = $payment->status === PaymentStatus::CANCELLED
+            ? ($payment->cancel_url ?: $payment->result_url)
+            : $payment->result_url;
 
         if (!is_string($redirectUrl) || $redirectUrl === '') {
             return $checkoutUrl;
@@ -135,15 +133,15 @@ class GatewayWebhookService
             ];
         }
 
-        $attempt = PaymentAttempt::query()
-            ->with(['paymentGateway', 'payment.tenant'])
-            ->where('gateway_order_id', $gatewayOrderId)
+        $payment = Payment::query()
+            ->with(['paymentGateway', 'tenant'])
+            ->where('reference_id', $gatewayOrderId)
             ->first();
 
-        if (!$attempt) {
+        if (!$payment) {
             $webhook->update([
                 'processing_status' => GatewayWebhookProcessingStatus::IGNORED,
-                'note' => 'Payment attempt not found',
+                'note' => 'Payment not found',
             ]);
 
             return [
@@ -154,12 +152,11 @@ class GatewayWebhookService
             ];
         }
 
-        $payment = $attempt->payment;
-        $attemptGateway = $attempt->paymentGateway;
+        $paymentGateway = $payment->paymentGateway;
 
-        if ($attemptGateway === null || strtolower($attemptGateway->code) !== $normalizedGatewayCode) {
+        if ($paymentGateway === null || strtolower($paymentGateway->code) !== $normalizedGatewayCode) {
             $webhook->update([
-                'payment_attempt_id' => $attempt->id,
+                'payment_id' => $payment->id,
                 'processing_status' => GatewayWebhookProcessingStatus::FAILED,
                 'note' => 'Cross-gateway webhook mismatch',
             ]);
@@ -172,10 +169,10 @@ class GatewayWebhookService
             ];
         }
 
-        $parsed = $adapter->verifyAndParseWebhook($attemptGateway, $input, $payment->environment);
+        $parsed = $adapter->verifyAndParseWebhook($paymentGateway, $input, $payment->environment);
 
         $webhook->update([
-            'payment_attempt_id' => $attempt->id,
+            'payment_id' => $payment->id,
             'signature_valid' => $parsed->signatureValid,
         ]);
 
@@ -221,26 +218,19 @@ class GatewayWebhookService
             ];
         }
 
-        DB::transaction(function () use ($payment, $attempt, $webhook, $parsed): void {
+        DB::transaction(function () use ($payment, $webhook, $parsed): void {
             /** @var Payment $lockedPayment */
             $lockedPayment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
-            /** @var PaymentAttempt $lockedAttempt */
-            $lockedAttempt = PaymentAttempt::query()->lockForUpdate()->findOrFail($attempt->id);
 
-            $gatewayRef = $parsed->gatewayReferenceId ?? $lockedAttempt->gateway_reference_id;
+            $gatewayRef = $parsed->gatewayReferenceId ?? $lockedPayment->gateway_reference_id;
 
             if ($parsed->status === 'PAID') {
                 if ($lockedPayment->status === PaymentStatus::PENDING) {
                     $now = now();
 
-                    $lockedAttempt->update([
-                        'status' => PaymentAttemptStatus::PAID,
-                        'gateway_reference_id' => $gatewayRef,
-                        'paid_at' => $now,
-                    ]);
-
                     $lockedPayment->update([
                         'status' => PaymentStatus::PAID,
+                        'gateway_reference_id' => $gatewayRef,
                         'paid_at' => $now,
                     ]);
 
@@ -260,40 +250,15 @@ class GatewayWebhookService
                 }
 
                 if ($lockedPayment->status === PaymentStatus::PAID) {
-                    if ($lockedAttempt->status === PaymentAttemptStatus::PAID) {
-                        $webhook->update([
-                            'processing_status' => GatewayWebhookProcessingStatus::DUPLICATE,
-                            'note' => 'Duplicate PAID webhook for same attempt',
-                        ]);
-
-                        return;
-                    }
-
-                    $lockedAttempt->update([
-                        'status' => PaymentAttemptStatus::PAID,
-                        'gateway_reference_id' => $gatewayRef,
-                        'paid_at' => now(),
-                    ]);
-
-                    $lockedPayment->update([
-                        'anomaly_flag' => PaymentAnomalyFlag::DUPLICATE_PAYMENT,
-                    ]);
-
                     $webhook->update([
-                        'processing_status' => GatewayWebhookProcessingStatus::PROCESSED,
-                        'note' => 'Duplicate payment detected on another attempt',
+                        'processing_status' => GatewayWebhookProcessingStatus::DUPLICATE,
+                        'note' => 'Duplicate PAID webhook',
                     ]);
 
                     return;
                 }
 
                 // Terminal payment (EXPIRED, CANCELLED, FAILED, REFUNDED)
-                $lockedAttempt->update([
-                    'status' => PaymentAttemptStatus::PAID,
-                    'gateway_reference_id' => $gatewayRef,
-                    'paid_at' => now(),
-                ]);
-
                 $lockedPayment->update([
                     'anomaly_flag' => PaymentAnomalyFlag::LATE_PAYMENT,
                 ]);
@@ -306,13 +271,28 @@ class GatewayWebhookService
                 return;
             }
 
-            if (in_array($parsed->status, ['FAILED', 'EXPIRED', 'CANCELLED'], true)) {
-                if ($lockedAttempt->status !== PaymentAttemptStatus::PAID) {
-                    $lockedAttempt->update([
-                        'status' => PaymentAttemptStatus::from($parsed->status),
-                        'gateway_reference_id' => $gatewayRef,
-                    ]);
-                }
+            if (in_array($parsed->status, ['FAILED', 'EXPIRED', 'CANCELLED'], true)
+                && $lockedPayment->status === PaymentStatus::PENDING) {
+                $targetStatus = PaymentStatus::from($parsed->status);
+
+                $lockedPayment->update([
+                    'status' => $targetStatus,
+                    'gateway_reference_id' => $gatewayRef,
+                ]);
+
+                $webhook->update([
+                    'processing_status' => GatewayWebhookProcessingStatus::PROCESSED,
+                ]);
+
+                DB::afterCommit(function () use ($lockedPayment, $targetStatus): void {
+                    PaymentStatusChanged::dispatch(
+                        $lockedPayment->fresh(),
+                        PaymentStatus::PENDING,
+                        $targetStatus,
+                    );
+                });
+
+                return;
             }
 
             $webhook->update([
@@ -320,7 +300,7 @@ class GatewayWebhookService
             ]);
         });
 
-        $adapter->acknowledgeWebhook($attemptGateway, $input, $payment->environment);
+        $adapter->acknowledgeWebhook($paymentGateway, $input, $payment->environment);
 
         return [
             'body' => $parsed->ackBody,

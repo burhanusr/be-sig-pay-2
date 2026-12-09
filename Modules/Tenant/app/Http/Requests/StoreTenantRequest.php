@@ -20,7 +20,7 @@ class StoreTenantRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:150'],
             'appId' => [
-                'required',
+                'nullable',
                 'string',
                 'max:64',
                 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/',
@@ -29,7 +29,8 @@ class StoreTenantRequest extends FormRequest
             'environment' => ['required', 'string', 'in:sandbox,production'],
             'paymentGatewayId' => ['required', 'uuid'],
             'webhookUrl' => ['nullable', 'string', 'max:2048', 'url:http,https'],
-            'redirectUrl' => ['nullable', 'string', 'max:2048', 'url:http,https'],
+            'resultUrl' => ['nullable', 'string', 'max:2048', 'url:http,https'],
+            'cancelUrl' => ['nullable', 'string', 'max:2048', 'url:http,https'],
             'isActive' => ['nullable', 'boolean'],
         ];
     }

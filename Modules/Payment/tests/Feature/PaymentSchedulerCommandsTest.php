@@ -57,7 +57,7 @@ class PaymentSchedulerCommandsTest extends TestCase
             'payment_gateway_id' => $this->gateway->id,
             'api_key' => 'sig_schedulertest123456789012345678',
             'secret_key' => 'sk_schedulersecret1234567890123456789012345678',
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'is_active' => true,
         ]);
     }
@@ -81,21 +81,7 @@ class PaymentSchedulerCommandsTest extends TestCase
             'customer_name' => 'Budi',
             'customer_email' => 'budi@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
-            'expires_at' => now()->subMinutes(5),
-        ]);
-
-        $staleAttempt = PaymentAttempt::create([
-            'payment_id' => $stalePayment->id,
-            'payment_gateway_id' => $this->gateway->id,
-            'payment_channel_id' => $this->vaChannel->id,
-            'gateway_order_id' => 'ATT-STALE-001',
-            'channel_code' => $this->vaChannel->code,
-            'amount' => 100000,
-            'currency' => 'IDR',
-            'status' => PaymentAttemptStatus::PENDING,
-            'instruction_type' => 'VA_NUMBER',
-            'instruction_payload' => ['vaNumber' => '123456'],
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'expires_at' => now()->subMinutes(5),
         ]);
 
@@ -114,7 +100,7 @@ class PaymentSchedulerCommandsTest extends TestCase
             'customer_name' => 'Siti',
             'customer_email' => 'siti@example.com',
             'customer_phone' => '081299887755',
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'expires_at' => now()->addHour(),
         ]);
 
@@ -123,7 +109,6 @@ class PaymentSchedulerCommandsTest extends TestCase
             ->assertExitCode(0);
 
         $this->assertSame(PaymentStatus::EXPIRED, $stalePayment->fresh()->status);
-        $this->assertSame(PaymentAttemptStatus::EXPIRED, $staleAttempt->fresh()->status);
         $this->assertSame(PaymentStatus::PENDING, $freshPayment->fresh()->status);
 
         Event::assertDispatched(PaymentStatusChanged::class, function (PaymentStatusChanged $event) use ($stalePayment): bool {
@@ -156,6 +141,9 @@ class PaymentSchedulerCommandsTest extends TestCase
         $payment = Payment::create([
             'tenant_id' => $this->tenant->id,
             'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $this->vaChannel->id,
+            'channel_code' => $this->vaChannel->code,
+            'gateway_reference_id' => $tranId,
             'environment' => Environment::SANDBOX,
             'reference_id' => 'PAY-RECON-001',
             'external_order_id' => 'ORD-RECON-001',
@@ -168,34 +156,20 @@ class PaymentSchedulerCommandsTest extends TestCase
             'customer_name' => 'Budi',
             'customer_email' => 'budi@example.com',
             'customer_phone' => '081299887766',
-            'redirect_url' => 'https://connect.sig.co.id/payment/result',
-            'expires_at' => now()->addHour(),
-        ]);
-
-        $attempt = PaymentAttempt::create([
-            'payment_id' => $payment->id,
-            'payment_gateway_id' => $this->gateway->id,
-            'payment_channel_id' => $this->vaChannel->id,
-            'gateway_order_id' => 'ATT-RECON-001',
-            'gateway_reference_id' => $tranId,
-            'channel_code' => $this->vaChannel->code,
-            'amount' => 150000,
-            'currency' => 'IDR',
-            'status' => PaymentAttemptStatus::PENDING,
             'instruction_type' => 'VA_NUMBER',
             'instruction_payload' => ['vaNumber' => '123456'],
+            'result_url' => 'https://connect.sig.co.id/payment/result',
             'expires_at' => now()->addHour(),
         ]);
 
-        $attempt->forceFill(['created_at' => now()->subMinutes(10)])->save();
+        $payment->forceFill(['created_at' => now()->subMinutes(10)])->save();
 
         $this->artisan('payments:reconcile-pending')
-            ->expectsOutputToContain('Reconciled 1 pending payment attempt(s).')
+            ->expectsOutputToContain('Reconciled 1 pending payment(s).')
             ->assertExitCode(0);
 
         $this->assertSame(PaymentStatus::PAID, $payment->fresh()->status);
-        $this->assertSame(PaymentAttemptStatus::PAID, $attempt->fresh()->status);
-        $this->assertNotNull($attempt->fresh()->paid_at);
+        $this->assertNotNull($payment->fresh()->paid_at);
 
         Event::assertDispatched(PaymentStatusChanged::class, function (PaymentStatusChanged $event) use ($payment): bool {
             return $event->payment->id === $payment->id

@@ -51,8 +51,8 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
      */
     private const HOSTS = [
         'sandbox' => [
-            'payment_base_url' => 'https://sandbox-payment.fiuu.com',
-            'api_base_url' => 'https://sandbox-api.fiuu.com',
+            'payment_base_url' => 'https://pg-sandbox.e2pay.co.id',
+            'api_base_url' => 'https://pg-sandbox.e2pay.co.id',
         ],
         'production' => [
             'payment_base_url' => 'https://pay.fiuu.com',
@@ -124,7 +124,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
 
         $signature = $this->generateVcode($formattedAmount, $merchantId, $request->gatewayOrderId, $verifyKey);
         $directServerPath = $this->resolvePath($gateway, $environment, 'direct_server');
-        $endpoint = $paymentBaseUrl.$directServerPath;
+        $endpoint = $paymentBaseUrl . $directServerPath;
 
         $formParams = [
             'MerchantID' => $merchantId,
@@ -188,7 +188,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
                 'domain' => $merchantId,
                 'amount' => $formattedAmount,
                 'type' => 2,
-                'skey' => md5($idValue.$merchantId.$verifyKey.$formattedAmount),
+                'skey' => md5($idValue . $merchantId . $verifyKey . $formattedAmount),
             ];
         } else {
             $idValue = $request->gatewayOrderId;
@@ -198,12 +198,12 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
                 'domain' => $merchantId,
                 'amount' => $formattedAmount,
                 'type' => 2,
-                'skey' => md5($idValue.$merchantId.$verifyKey.$formattedAmount),
+                'skey' => md5($idValue . $merchantId . $verifyKey . $formattedAmount),
             ];
         }
 
         $responsePayload = $this->sendRequeryPost(
-            endpoint: $apiBaseUrl.$requeryPath,
+            endpoint: $apiBaseUrl . $requeryPath,
             formParams: $formParams,
             gatewayOrderId: $request->gatewayOrderId,
         );
@@ -237,7 +237,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
         $vrfId = $useTid
             ? (string) ($responsePayload['TranID'] ?? $idValue)
             : (string) ($responsePayload['OrderID'] ?? $idValue);
-        $expectedVrfKey = md5($vrfAmount.$secretKey.$vrfDomain.$vrfId.$statCode);
+        $expectedVrfKey = md5($vrfAmount . $secretKey . $vrfDomain . $vrfId . $statCode);
         $providedVrfKey = (string) ($responsePayload['VrfKey'] ?? '');
 
         if ($providedVrfKey === '' || !hash_equals(strtolower($expectedVrfKey), strtolower($providedVrfKey))) {
@@ -309,7 +309,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
                     'tranID' => $tranId,
                     'amount' => $formattedAmount,
                     'merchantID' => $merchantId,
-                    'checksum' => md5($tranId.$formattedAmount.$merchantId.$verifyKey),
+                    'checksum' => md5($tranId . $formattedAmount . $merchantId . $verifyKey),
                 ];
                 $rejectReason = 'VoidPendingCash rejected.';
             } else {
@@ -329,7 +329,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
                     'TxnChannel' => $channelCode,
                     'TxnAmount' => $formattedAmount,
                     'MerchantID' => $merchantId,
-                    'Signature' => hash_hmac('sha256', $referenceNo.$formattedAmount.$merchantId, $verifyKey),
+                    'Signature' => hash_hmac('sha256', $referenceNo . $formattedAmount . $merchantId, $verifyKey),
                 ];
                 $rejectReason = 'VoidPendingNonCash rejected.';
             }
@@ -337,7 +337,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
             $response = Http::asForm()
                 ->withHeaders(['User-Agent' => self::USER_AGENT])
                 ->timeout(self::HTTP_TIMEOUT_SECONDS)
-                ->post($apiBaseUrl.$voidPath, $formParams);
+                ->post($apiBaseUrl . $voidPath, $formParams);
 
             $json = $response->json();
             $rawResponse = is_array($json) ? $json : ['body' => $response->body()];
@@ -410,8 +410,8 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
             && $secretKey !== ''
             && $providedSkey !== ''
         ) {
-            $key0 = md5($tranId.$orderId.$rawStatus.$domain.$rawAmount.$rawCurrency);
-            $key1 = md5($payDate.$domain.$key0.$appCode.$secretKey);
+            $key0 = md5($tranId . $orderId . $rawStatus . $domain . $rawAmount . $rawCurrency);
+            $key1 = md5($payDate . $domain . $key0 . $appCode . $secretKey);
             $signatureValid = hash_equals(strtolower($key1), strtolower($providedSkey));
         }
 
@@ -466,7 +466,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
             Http::asForm()
                 ->withHeaders(['User-Agent' => self::USER_AGENT])
                 ->timeout(self::HTTP_TIMEOUT_SECONDS)
-                ->post($paymentBaseUrl.$ipnAckPath, $ackParams);
+                ->post($paymentBaseUrl . $ipnAckPath, $ackParams);
         } catch (Throwable $e) {
             Log::warning('E2Pay webhook treq=1 acknowledgment failed.', [
                 'paymentGatewayId' => $gateway->id,
@@ -871,7 +871,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
             return trim($returnUrl);
         }
 
-        return rtrim((string) config('app.url'), '/')."/api/v1/gateways/{$gateway->code}/redirect";
+        return rtrim((string) config('app.url'), '/') . "/api/v1/gateways/{$gateway->code}/redirect";
     }
 
     private function resolveWebhookUrl(PaymentGateway $gateway, ?string $webhookUrl): string
@@ -880,7 +880,7 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
             return trim($webhookUrl);
         }
 
-        return rtrim((string) config('app.url'), '/')."/api/v1/gateways/{$gateway->code}/webhook";
+        return rtrim((string) config('app.url'), '/') . "/api/v1/gateways/{$gateway->code}/webhook";
     }
 
     private function resolveCancelUrl(PaymentGateway $gateway, string $gatewayOrderId, ?string $cancelUrl): string
@@ -889,12 +889,12 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
             return trim($cancelUrl);
         }
 
-        return rtrim((string) config('app.url'), '/')."/api/v1/gateways/{$gateway->code}/redirect?cancelled=1&orderid=".urlencode($gatewayOrderId);
+        return rtrim((string) config('app.url'), '/') . "/api/v1/gateways/{$gateway->code}/redirect?cancelled=1&orderid=" . urlencode($gatewayOrderId);
     }
 
     private function generateVcode(string $formattedAmount, string $merchantId, string $referenceNo, string $verifyKey, ?string $currency = null): string
     {
-        return md5($formattedAmount.$merchantId.$referenceNo.$verifyKey.($currency ?? ''));
+        return md5($formattedAmount . $merchantId . $referenceNo . $verifyKey . ($currency ?? ''));
     }
 
     private function formatAmount(int $amount): string

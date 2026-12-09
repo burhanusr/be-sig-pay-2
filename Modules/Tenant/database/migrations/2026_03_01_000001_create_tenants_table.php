@@ -19,7 +19,8 @@ return new class extends Migration
             $table->string('api_key', 64)->unique();
             $table->text('secret_key');
             $table->string('webhook_url', 2048)->nullable();
-            $table->string('redirect_url', 2048)->nullable();
+            $table->string('result_url', 2048)->nullable();
+            $table->string('cancel_url', 2048)->nullable();
             $table->boolean('is_active')->default(true)->index();
             $table->timestamps();
         });

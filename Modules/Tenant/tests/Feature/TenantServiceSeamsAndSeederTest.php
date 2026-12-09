@@ -45,7 +45,7 @@ class TenantServiceSeamsAndSeederTest extends TestCase
             'api_key' => 'sig_'.str_repeat('a', 32),
             'secret_key' => 'sk_'.str_repeat('b', 48),
             'webhook_url' => 'https://sandbox.acme.test/webhook',
-            'redirect_url' => 'https://sandbox.acme.test/redirect',
+            'result_url' => 'https://sandbox.acme.test/redirect',
             'is_active' => true,
         ], $overrides));
     }
@@ -103,17 +103,20 @@ class TenantServiceSeamsAndSeederTest extends TestCase
         $service = app(TenantService::class);
 
         $this->assertSame('https://sandbox.acme.test/webhook', $service->resolveWebhookUrl($tenant));
-        $this->assertSame('https://sandbox.acme.test/redirect', $service->resolveRedirectUrl($tenant));
+        $this->assertSame('https://sandbox.acme.test/redirect', $service->resolveResultUrl($tenant));
+        $this->assertSame('https://sandbox.acme.test/redirect', $service->resolveCancelUrl($tenant));
 
         $emptyTenant = $this->createTenant([
             'app_id' => 'empty-app',
             'api_key' => 'sig_'.str_repeat('e', 32),
             'webhook_url' => null,
-            'redirect_url' => null,
+            'result_url' => null,
+            'cancel_url' => null,
         ]);
 
         $this->assertNull($service->resolveWebhookUrl($emptyTenant));
-        $this->assertNull($service->resolveRedirectUrl($emptyTenant));
+        $this->assertNull($service->resolveResultUrl($emptyTenant));
+        $this->assertNull($service->resolveCancelUrl($emptyTenant));
     }
 
     public function test_rotating_keys_immediately_invalidates_old_keys_on_tenant_signature_and_accepts_new_keys(): void
