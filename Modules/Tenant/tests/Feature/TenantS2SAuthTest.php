@@ -6,8 +6,10 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Modules\Gateway\Database\Seeders\GatewayDatabaseSeeder;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentGateway;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
 use Tests\TestCase;
 
 class TenantS2SAuthTest extends TestCase
@@ -18,11 +20,13 @@ class TenantS2SAuthTest extends TestCase
     {
         parent::setUp();
 
+        $this->seed(GatewayDatabaseSeeder::class);
+
         Route::middleware('tenant.signature')->group(function (): void {
             Route::get('/api/v1/test-s2s-probe', function (Request $request): JsonResponse {
                 /** @var Tenant $tenant */
                 $tenant = $request->attributes->get('tenant');
-                /** @var VendorEnvironment $environment */
+                /** @var Environment $environment */
                 $environment = $request->attributes->get('tenant_environment');
 
                 return response()->json([
@@ -37,7 +41,7 @@ class TenantS2SAuthTest extends TestCase
             Route::post('/api/v1/test-s2s-probe', function (Request $request): JsonResponse {
                 /** @var Tenant $tenant */
                 $tenant = $request->attributes->get('tenant');
-                /** @var VendorEnvironment $environment */
+                /** @var Environment $environment */
                 $environment = $request->attributes->get('tenant_environment');
 
                 return response()->json([
@@ -51,15 +55,20 @@ class TenantS2SAuthTest extends TestCase
         });
     }
 
-    private function createTenant(bool $isActive = true): Tenant
-    {
+    private function createTenant(
+        Environment $environment = Environment::SANDBOX,
+        bool $isActive = true,
+        ?string $apiKeyOverride = null,
+    ): Tenant {
+        $gateway = PaymentGateway::query()->firstOrFail();
+
         return Tenant::create([
-            'name' => 'LIMS App',
-            'app_id' => 'lims-app',
-            'sandbox_api_key' => 'pk_sbx_test123456789012345678901234',
-            'sandbox_secret_key' => 'sk_sbx_secret123456789012345678901234567890123456',
-            'prod_api_key' => 'pk_live_test123456789012345678901234',
-            'prod_secret_key' => 'sk_live_'.str_repeat('b', 48),
+            'name' => 'SIG Connect',
+            'app_id' => 'sig-connect',
+            'environment' => $environment,
+            'payment_gateway_id' => $gateway->id,
+            'api_key' => $apiKeyOverride ?? 'sig_test1234567890123456789012345678',
+            'secret_key' => 'sk_'.str_repeat('a', 48),
             'is_active' => $isActive,
         ]);
     }
@@ -79,18 +88,18 @@ class TenantS2SAuthTest extends TestCase
 
     public function test_valid_signed_get_request_in_sandbox_mode_with_query_string_succeeds(): void
     {
-        $tenant = $this->createTenant();
+        $tenant = $this->createTenant(Environment::SANDBOX);
         $timestamp = (string) time();
         $signature = $this->signRequest(
             'GET',
             '/api/v1/test-s2s-probe',
             '',
             $timestamp,
-            $tenant->sandbox_secret_key,
+            $tenant->secret_key,
         );
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->sandbox_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => $timestamp,
             'X-Signature' => $signature,
         ])->get('/api/v1/test-s2s-probe?foo=bar&baz=1');
@@ -103,7 +112,7 @@ class TenantS2SAuthTest extends TestCase
 
     public function test_valid_signed_post_request_in_production_mode_succeeds(): void
     {
-        $tenant = $this->createTenant();
+        $tenant = $this->createTenant(Environment::PRODUCTION);
         $timestamp = (string) time();
         $payload = ['amount' => 50000, 'currency' => 'IDR'];
         $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
@@ -112,11 +121,11 @@ class TenantS2SAuthTest extends TestCase
             '/api/v1/test-s2s-probe',
             $rawBody,
             $timestamp,
-            $tenant->prod_secret_key,
+            $tenant->secret_key,
         );
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->prod_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => $timestamp,
             'X-Signature' => $signature,
         ])->postJson('/api/v1/test-s2s-probe', $payload);
@@ -140,7 +149,7 @@ class TenantS2SAuthTest extends TestCase
         $tenant = $this->createTenant();
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->sandbox_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => 'not-an-int',
             'X-Signature' => 'deadbeef',
         ])->get('/api/v1/test-s2s-probe');
@@ -158,11 +167,11 @@ class TenantS2SAuthTest extends TestCase
             '/api/v1/test-s2s-probe',
             '',
             $expiredTimestamp,
-            $tenant->sandbox_secret_key,
+            $tenant->secret_key,
         );
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->sandbox_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => $expiredTimestamp,
             'X-Signature' => $signature,
         ])->get('/api/v1/test-s2s-probe');
@@ -174,7 +183,7 @@ class TenantS2SAuthTest extends TestCase
     public function test_unrecognized_api_key_prefix_returns_401_invalid_tenant_credentials(): void
     {
         $response = $this->withHeaders([
-            'X-Api-Key' => 'pk_unknown_12345',
+            'X-Api-Key' => 'pk_sbx_12345678901234567890123456789012',
             'X-Timestamp' => (string) time(),
             'X-Signature' => 'deadbeef',
         ])->get('/api/v1/test-s2s-probe');
@@ -186,7 +195,7 @@ class TenantS2SAuthTest extends TestCase
     public function test_unknown_api_key_returns_401_invalid_tenant_credentials(): void
     {
         $response = $this->withHeaders([
-            'X-Api-Key' => 'pk_sbx_nonexistentkey12345678901234',
+            'X-Api-Key' => 'sig_nonexistentkey1234567890123456',
             'X-Timestamp' => (string) time(),
             'X-Signature' => 'deadbeef',
         ])->get('/api/v1/test-s2s-probe');
@@ -200,10 +209,33 @@ class TenantS2SAuthTest extends TestCase
         $tenant = $this->createTenant();
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->sandbox_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => (string) time(),
             'X-Signature' => str_repeat('a', 64),
         ])->get('/api/v1/test-s2s-probe');
+
+        $response->assertStatus(401)
+            ->assertJsonPath('errorCode', 'INVALID_TENANT_CREDENTIALS');
+    }
+
+    public function test_tampered_body_returns_401_invalid_tenant_credentials(): void
+    {
+        $tenant = $this->createTenant();
+        $timestamp = (string) time();
+        $originalBody = json_encode(['amount' => 50000], JSON_THROW_ON_ERROR);
+        $signature = $this->signRequest(
+            'POST',
+            '/api/v1/test-s2s-probe',
+            $originalBody,
+            $timestamp,
+            $tenant->secret_key,
+        );
+
+        $response = $this->withHeaders([
+            'X-Api-Key' => $tenant->api_key,
+            'X-Timestamp' => $timestamp,
+            'X-Signature' => $signature,
+        ])->postJson('/api/v1/test-s2s-probe', ['amount' => 999999]);
 
         $response->assertStatus(401)
             ->assertJsonPath('errorCode', 'INVALID_TENANT_CREDENTIALS');
@@ -214,7 +246,7 @@ class TenantS2SAuthTest extends TestCase
         $tenant = $this->createTenant(isActive: false);
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->sandbox_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => (string) time(),
             'X-Signature' => str_repeat('b', 64),
         ])->get('/api/v1/test-s2s-probe');
@@ -232,11 +264,11 @@ class TenantS2SAuthTest extends TestCase
             '/api/v1/test-s2s-probe',
             '',
             $timestamp,
-            $tenant->sandbox_secret_key,
+            $tenant->secret_key,
         );
 
         $response = $this->withHeaders([
-            'X-Api-Key' => $tenant->sandbox_api_key,
+            'X-Api-Key' => $tenant->api_key,
             'X-Timestamp' => $timestamp,
             'X-Signature' => $signature,
         ])->get('/api/v1/test-s2s-probe');

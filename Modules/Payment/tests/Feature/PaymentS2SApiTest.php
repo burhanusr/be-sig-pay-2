@@ -6,53 +6,76 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
+use Modules\Gateway\Database\Seeders\GatewayDatabaseSeeder;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Enums\GatewayDriver;
+use Modules\Gateway\Models\PaymentChannel;
+use Modules\Gateway\Models\PaymentGateway;
+use Modules\Payment\Enums\PaymentAttemptStatus;
+use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
+use Modules\Payment\Models\Payment;
+use Modules\Payment\Models\PaymentAttempt;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Database\Seeders\VendorDatabaseSeeder;
-use Modules\Vendor\Enums\VendorEnvironment;
-use Modules\Vendor\Models\Vendor;
-use Modules\Vendor\Models\VendorAccount;
 use Tests\TestCase;
 
 class PaymentS2SApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    private PaymentGateway $gateway;
+
     private Tenant $tenant;
 
-    private string $sandboxApiKey = 'pk_sbx_paymenttest123456789012345678';
+    private string $apiKey = 'sig_paymenttest12345678901234567890';
 
-    private string $sandboxSecretKey = 'sk_sbx_paymentsecret12345678901234567890123456';
+    private string $secretKey = 'sk_paymentsecret12345678901234567890123456789012';
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->seed(VendorDatabaseSeeder::class);
+        config([
+            'gateway.gateways.e2pay.sandbox' => [
+                'merchant_id' => 'SB_test_merchant',
+                'verify_key' => 'test_verify_key',
+                'secret_key' => 'test_secret_key',
+                'extended_vcode' => false,
+                'payment_base_url' => 'https://sandbox-payment.fiuu.com',
+                'api_base_url' => 'https://sandbox-api.fiuu.com',
+            ],
+            'gateway.gateways.e2pay.production' => [
+                'merchant_id' => 'PROD_test_merchant',
+                'verify_key' => 'prod_verify_key',
+                'secret_key' => 'prod_secret_key',
+                'extended_vcode' => false,
+                'payment_base_url' => 'https://pay.fiuu.com',
+                'api_base_url' => 'https://api.fiuu.com',
+            ],
+        ]);
 
-        $simAccount = VendorAccount::query()
-            ->where('environment', VendorEnvironment::SANDBOX->value)
-            ->whereHas('vendor', fn ($q) => $q->where('code', 'simulator'))
-            ->firstOrFail();
+        $this->seed(GatewayDatabaseSeeder::class);
+
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
 
         $this->tenant = Tenant::create([
-            'name' => 'LIMS App',
-            'app_id' => 'lims-app',
-            'sandbox_api_key' => $this->sandboxApiKey,
-            'sandbox_secret_key' => $this->sandboxSecretKey,
-            'sandbox_vendor_account_id' => $simAccount->id,
-            'prod_api_key' => 'pk_live_paymenttest12345678901234567',
-            'prod_secret_key' => 'sk_live_'.str_repeat('p', 48),
+            'name' => 'SIG Connect',
+            'app_id' => 'sig-connect',
+            'environment' => Environment::SANDBOX,
+            'payment_gateway_id' => $this->gateway->id,
+            'api_key' => $this->apiKey,
+            'secret_key' => $this->secretKey,
+            'redirect_url' => 'https://connect.sig.co.id/payment/result',
             'is_active' => true,
         ]);
     }
 
-    private function signRequest(string $method, string $path, string $rawBody, string $timestamp, ?string $secretKey = null): string
+    private function signRequest(string $method, string $path, string $rawBody, string $timestamp): string
     {
         $bodyHash = hash('sha256', $rawBody);
         $canonical = strtoupper($method)."\n".$path."\n".$timestamp."\n".$bodyHash;
 
-        return hash_hmac('sha256', $canonical, $secretKey ?? $this->sandboxSecretKey);
+        return hash_hmac('sha256', $canonical, $this->secretKey);
     }
 
     /**
@@ -66,7 +89,7 @@ class PaymentS2SApiTest extends TestCase
         $signature = $this->signRequest('POST', $uri, $rawBody, $timestamp);
 
         $client = $this->withHeaders(array_merge([
-            'X-Api-Key' => $this->sandboxApiKey,
+            'X-Api-Key' => $this->apiKey,
             'X-Timestamp' => $timestamp,
             'X-Signature' => $signature,
             'Accept' => 'application/json',
@@ -81,256 +104,254 @@ class PaymentS2SApiTest extends TestCase
         $signature = $this->signRequest('GET', $uri, '', $timestamp);
 
         return $this->withHeaders([
-            'X-Api-Key' => $this->sandboxApiKey,
+            'X-Api-Key' => $this->apiKey,
             'X-Timestamp' => $timestamp,
             'X-Signature' => $signature,
             'Accept' => 'application/json',
         ])->get($uri);
     }
 
-    public function test_create_hosted_checkout_payment_returns_201(): void
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function validPayload(array $overrides = []): array
     {
-        Event::fake([PaymentStatusChanged::class]);
-
-        $response = $this->signedPost('/api/v1/payments', [
+        return array_merge([
             'externalOrderId' => 'ORD-2026-001',
             'amount' => 150000,
             'currency' => 'IDR',
             'description' => 'Lab test invoice',
-            'redirectUrl' => 'https://lims.example.com/return',
+            'redirectUrl' => 'https://connect.sig.co.id/orders/ORD-2026-001/return',
             'customer' => [
                 'name' => 'Budi Santoso',
                 'email' => 'budi@example.com',
-                'phone' => '081234567890',
+                'phone' => '081299887766',
             ],
-            'metadata' => ['source' => 'lims'],
-        ], ['X-Idempotency-Key' => 'idem-hosted-001']);
+            'metadata' => ['source' => 'sig-connect'],
+        ], $overrides);
+    }
+
+    public function test_create_hosted_checkout_payment_returns_201_with_snapshots(): void
+    {
+        Event::fake([PaymentStatusChanged::class]);
+
+        $response = $this->signedPost('/api/v1/payments', $this->validPayload(), [
+            'X-Idempotency-Key' => 'idem-hosted-001',
+        ]);
 
         $response->assertStatus(201)
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.externalOrderId', 'ORD-2026-001')
+            ->assertJsonPath('data.environment', 'sandbox')
             ->assertJsonPath('data.amount', 150000)
             ->assertJsonPath('data.currency', 'IDR')
             ->assertJsonPath('data.status', 'PENDING')
+            ->assertJsonPath('data.redirectUrl', 'https://connect.sig.co.id/orders/ORD-2026-001/return')
             ->assertJsonPath('data.activeAttempt', null);
 
         $data = $response->json('data');
         $this->assertStringStartsWith('PAY-', $data['referenceId']);
         $this->assertSame(64, strlen($data['checkoutToken']));
         $this->assertStringEndsWith('/'.$data['checkoutToken'], $data['checkoutUrl']);
-        $this->assertNotEmpty($data['expiresAt']);
+
+        $payment = Payment::query()->where('reference_id', $data['referenceId'])->firstOrFail();
+        $this->assertSame($this->gateway->id, $payment->payment_gateway_id);
+        $this->assertSame(Environment::SANDBOX, $payment->environment);
     }
 
-    public function test_idempotency_replay_returns_200_and_conflict_returns_409(): void
+    public function test_create_payment_falls_back_to_tenant_default_redirect_url(): void
     {
-        $payload = [
-            'externalOrderId' => 'ORD-2026-002',
-            'amount' => 200000,
-            'currency' => 'IDR',
+        $payload = $this->validPayload();
+        unset($payload['redirectUrl']);
+
+        $this->signedPost('/api/v1/payments', $payload, [
+            'X-Idempotency-Key' => 'idem-default-redirect',
+        ])
+            ->assertStatus(201)
+            ->assertJsonPath('data.redirectUrl', 'https://connect.sig.co.id/payment/result');
+    }
+
+    public function test_create_payment_rejects_missing_effective_redirect_url_with_422(): void
+    {
+        $this->tenant->update(['redirect_url' => null]);
+
+        $payload = $this->validPayload();
+        unset($payload['redirectUrl']);
+
+        $this->signedPost('/api/v1/payments', $payload, [
+            'X-Idempotency-Key' => 'idem-missing-redirect',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('errorCode', 'REDIRECT_URL_REQUIRED');
+    }
+
+    public function test_create_payment_rejects_missing_or_sequential_customer_phone_with_422(): void
+    {
+        $sequentialPayload = $this->validPayload([
             'customer' => [
-                'name' => 'Siti Aminah',
-                'email' => 'siti@example.com',
-            ],
-        ];
-
-        $first = $this->signedPost('/api/v1/payments', $payload, ['X-Idempotency-Key' => 'idem-replay-001']);
-        $first->assertStatus(201);
-
-        $replay = $this->signedPost('/api/v1/payments', $payload, ['X-Idempotency-Key' => 'idem-replay-001']);
-        $replay->assertStatus(200)
-            ->assertJsonPath('data.referenceId', $first->json('data.referenceId'))
-            ->assertJsonPath('data.checkoutToken', $first->json('data.checkoutToken'));
-
-        $conflictPayload = $payload;
-        $conflictPayload['amount'] = 250000;
-
-        $conflict = $this->signedPost('/api/v1/payments', $conflictPayload, ['X-Idempotency-Key' => 'idem-replay-001']);
-        $conflict->assertStatus(409);
-    }
-
-    public function test_create_direct_api_payment_with_simulator_populates_active_attempt_and_aligns_expiry(): void
-    {
-        $response = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-003',
-            'amount' => 100000,
-            'currency' => 'IDR',
-            'paymentChannel' => 'VA_BCA',
-            'customer' => [
-                'name' => 'Andi Wijaya',
-                'email' => 'andi@example.com',
-            ],
-        ], ['X-Idempotency-Key' => 'idem-direct-sim-001']);
-
-        $response->assertStatus(201)
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.paymentChannel', 'VA_BCA')
-            ->assertJsonPath('data.activeAttempt.paymentChannel', 'VA_BCA')
-            ->assertJsonPath('data.activeAttempt.status', 'PENDING');
-
-        $attempt = $response->json('data.activeAttempt');
-        $this->assertStringStartsWith('ATT-', $attempt['vendorOrderId']);
-        $this->assertLessThanOrEqual(32, strlen($attempt['vendorOrderId']));
-        $this->assertNotNull($attempt['instruction']);
-        $this->assertSame($attempt['expiresAt'], $response->json('data.expiresAt'));
-    }
-
-    public function test_create_direct_api_payment_with_e2pay_fiuu_and_fail_fast_rollback(): void
-    {
-        $fiuuVendor = Vendor::query()->where('code', 'e2pay_fiuu')->firstOrFail();
-        $fiuuAccount = VendorAccount::updateOrCreate(
-            ['code' => 'e2pay_sandbox'],
-            [
-                'vendor_id' => $fiuuVendor->id,
-                'environment' => VendorEnvironment::SANDBOX,
-                'name' => 'Fiuu Sandbox Test',
-                'credentials' => [],
-                'is_active' => true,
-            ],
-        );
-
-        config([
-            'vendor.accounts.e2pay_sandbox' => [
-                'merchant_id' => 'SB_test_merchant',
-                'verify_key' => 'test_verify_key',
-                'secret_key' => 'test_secret_key',
+                'name' => 'Budi Santoso',
+                'email' => 'budi@example.com',
+                'phone' => '081234567890',
             ],
         ]);
 
-        $this->tenant->update(['sandbox_vendor_account_id' => $fiuuAccount->id]);
+        $this->signedPost('/api/v1/payments', $sequentialPayload, [
+            'X-Idempotency-Key' => 'idem-seq-phone',
+        ])->assertStatus(422);
 
-        // Missing phone for OVO should fail fast without persisting Payment
-        $failResponse = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-004',
-            'amount' => 75000,
-            'currency' => 'IDR',
-            'paymentChannel' => 'EWALLET_OVO',
+        $shortPayload = $this->validPayload([
             'customer' => [
-                'name' => 'Dewi Lestari',
-                'email' => 'dewi@example.com',
+                'name' => 'Budi Santoso',
+                'email' => 'budi@example.com',
+                'phone' => '08123',
             ],
-        ], ['X-Idempotency-Key' => 'idem-fiuu-fail-001']);
+        ]);
 
-        $failResponse->assertStatus(422);
+        $this->signedPost('/api/v1/payments', $shortPayload, [
+            'X-Idempotency-Key' => 'idem-short-phone',
+        ])->assertStatus(422);
+    }
 
-        $this->assertDatabaseCount('payments', 0);
-        $this->assertDatabaseCount('payment_attempts', 0);
+    public function test_create_payment_rejects_direct_api_payment_channel_with_422(): void
+    {
+        $payload = $this->validPayload(['paymentChannel' => 'E2PAY_BCA_VA']);
 
-        // Retry with the same X-Idempotency-Key and valid phone succeeds
+        $this->signedPost('/api/v1/payments', $payload, [
+            'X-Idempotency-Key' => 'idem-direct-rejected',
+        ])->assertStatus(422);
+    }
+
+    public function test_create_payment_idempotency_replay_returns_200_and_conflict_returns_409(): void
+    {
+        $payload = $this->validPayload();
+
+        $first = $this->signedPost('/api/v1/payments', $payload, [
+            'X-Idempotency-Key' => 'idem-replay-001',
+        ])->assertStatus(201);
+
+        $second = $this->signedPost('/api/v1/payments', $payload, [
+            'X-Idempotency-Key' => 'idem-replay-001',
+        ])->assertStatus(200);
+
+        $this->assertSame($first->json('data.referenceId'), $second->json('data.referenceId'));
+
+        $differentPayload = $this->validPayload(['amount' => 250000]);
+
+        $this->signedPost('/api/v1/payments', $differentPayload, [
+            'X-Idempotency-Key' => 'idem-replay-001',
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('errorCode', 'IDEMPOTENCY_CONFLICT');
+    }
+
+    public function test_create_payment_rejects_unconfigured_gateway_environment_with_422(): void
+    {
+        config(['gateway.gateways.e2pay.sandbox.merchant_id' => '']);
+
+        $this->signedPost('/api/v1/payments', $this->validPayload(), [
+            'X-Idempotency-Key' => 'idem-unconfigured-env',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('errorCode', 'GATEWAY_ENVIRONMENT_NOT_CONFIGURED');
+    }
+
+    public function test_payment_snapshots_isolate_in_flight_payment_from_tenant_mutations(): void
+    {
+        $created = $this->signedPost('/api/v1/payments', $this->validPayload(), [
+            'X-Idempotency-Key' => 'idem-snapshot-001',
+        ])->assertStatus(201);
+
+        $referenceId = $created->json('data.referenceId');
+
+        $secondGateway = PaymentGateway::create([
+            'code' => 'e2pay_alt',
+            'driver' => GatewayDriver::E2PAY,
+            'name' => 'E2Pay Secondary',
+            'is_active' => true,
+        ]);
+
+        // Mutate tenant environment & payment_gateway_id after payment creation.
+        $this->tenant->update([
+            'environment' => Environment::PRODUCTION,
+            'payment_gateway_id' => $secondGateway->id,
+        ]);
+
+        // Tenant can still query the payment, and its snapshot remains sandbox + original gateway.
+        $this->signedGet("/api/v1/payments/{$referenceId}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.referenceId', $referenceId)
+            ->assertJsonPath('data.environment', 'sandbox');
+
+        $payment = Payment::query()->where('reference_id', $referenceId)->firstOrFail();
+        $this->assertSame(Environment::SANDBOX, $payment->environment);
+        $this->assertSame($this->gateway->id, $payment->payment_gateway_id);
+    }
+
+    public function test_cancel_pending_payment_cancels_active_attempt_best_effort_and_dispatches_event(): void
+    {
+        Event::fake([PaymentStatusChanged::class]);
         Http::fake([
-            '*' => Http::response([
-                'status' => true,
-                'TxnID' => 'FIUU-TXN-999',
-                'Amount' => '75000.00',
-                'Currency' => 'IDR',
-                'TxnData' => [
-                    'RequestURL' => 'https://sandbox.fiuu.example/pay/999',
-                ],
+            'https://sandbox-api.fiuu.com/RMS/API/VoidPendingNonCash/index.php' => Http::response([
+                'StatCode' => '00',
+                'StatName' => 'voided',
             ], 200),
         ]);
 
-        $retryResponse = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-004',
-            'amount' => 75000,
+        $created = $this->signedPost('/api/v1/payments', $this->validPayload(), [
+            'X-Idempotency-Key' => 'idem-cancel-001',
+        ])->assertStatus(201);
+
+        $referenceId = $created->json('data.referenceId');
+        $payment = Payment::query()->where('reference_id', $referenceId)->firstOrFail();
+        $vaChannel = PaymentChannel::query()
+            ->where('payment_gateway_id', $this->gateway->id)
+            ->where('code', 'E2PAY_BCA_VA')
+            ->firstOrFail();
+
+        $attempt = PaymentAttempt::create([
+            'payment_id' => $payment->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $vaChannel->id,
+            'gateway_order_id' => 'ATT-01J000000000000000000001',
+            'gateway_reference_id' => '99887766',
+            'channel_code' => $vaChannel->code,
+            'amount' => $payment->amount,
             'currency' => 'IDR',
-            'paymentChannel' => 'EWALLET_OVO',
-            'customer' => [
-                'name' => 'Dewi Lestari',
-                'email' => 'dewi@example.com',
-                'phone' => '081234567890',
-            ],
-        ], ['X-Idempotency-Key' => 'idem-fiuu-fail-001']);
+            'status' => PaymentAttemptStatus::PENDING,
+            'instruction_type' => 'VA_NUMBER',
+            'instruction_payload' => ['vaNumber' => '1234567890'],
+            'expires_at' => now()->addHour(),
+        ]);
 
-        $retryResponse->assertStatus(201)
-            ->assertJsonPath('data.activeAttempt.vendorReferenceId', 'FIUU-TXN-999');
-    }
-
-    public function test_show_payment_is_scoped_to_tenant_and_environment(): void
-    {
-        $created = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-005',
-            'amount' => 50000,
-            'paymentChannel' => 'QRIS',
-            'customer' => [
-                'name' => 'Rudi Hartono',
-                'email' => 'rudi@example.com',
-            ],
-        ], ['X-Idempotency-Key' => 'idem-show-001']);
-
-        $created->assertStatus(201);
-        $referenceId = $created->json('data.referenceId');
-
-        $show = $this->signedGet("/api/v1/payments/{$referenceId}");
-        $show->assertOk()
-            ->assertJsonPath('data.referenceId', $referenceId)
-            ->assertJsonPath('data.activeAttempt.paymentChannel', 'QRIS');
-
-        // Using prod key on the same tenant should return 404
-        $timestamp = (string) time();
-        $prodSignature = $this->signRequest('GET', "/api/v1/payments/{$referenceId}", '', $timestamp, $this->tenant->prod_secret_key);
-        $prodShow = $this->withHeaders([
-            'X-Api-Key' => $this->tenant->prod_api_key,
-            'X-Timestamp' => $timestamp,
-            'X-Signature' => $prodSignature,
-            'Accept' => 'application/json',
-        ])->get("/api/v1/payments/{$referenceId}");
-        $prodShow->assertStatus(404);
-    }
-
-    public function test_cancel_payment_updates_attempt_dispatches_event_and_rejects_terminal_status(): void
-    {
-        Event::fake([PaymentStatusChanged::class]);
-
-        $created = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-006',
-            'amount' => 120000,
-            'paymentChannel' => 'VA_BCA',
-            'customer' => [
-                'name' => 'Tono',
-                'email' => 'tono@example.com',
-            ],
-        ], ['X-Idempotency-Key' => 'idem-cancel-001']);
-
-        $created->assertStatus(201);
-        $referenceId = $created->json('data.referenceId');
-
-        $cancel = $this->signedPost("/api/v1/payments/{$referenceId}/cancel");
-        $cancel->assertOk()
+        $this->signedPost("/api/v1/payments/{$referenceId}/cancel")
+            ->assertStatus(200)
             ->assertJsonPath('data.status', 'CANCELLED')
             ->assertJsonPath('data.activeAttempt.status', 'CANCELLED');
 
-        Event::assertDispatched(PaymentStatusChanged::class, function (PaymentStatusChanged $event) use ($referenceId): bool {
-            return $event->payment->reference_id === $referenceId
-                && $event->previousStatus->value === 'PENDING'
-                && $event->newStatus->value === 'CANCELLED';
-        });
+        $this->assertSame(PaymentAttemptStatus::CANCELLED, $attempt->fresh()->status);
 
-        // Second cancel on terminal status returns 409
-        $secondCancel = $this->signedPost("/api/v1/payments/{$referenceId}/cancel");
-        $secondCancel->assertStatus(409);
+        Event::assertDispatched(PaymentStatusChanged::class, function (PaymentStatusChanged $event) use ($payment): bool {
+            return $event->payment->id === $payment->id
+                && $event->previousStatus === PaymentStatus::PENDING
+                && $event->newStatus === PaymentStatus::CANCELLED;
+        });
     }
 
-    public function test_validation_errors_for_missing_idempotency_key_and_invalid_fields(): void
+    public function test_cancel_terminal_payment_returns_409(): void
     {
-        $missingKey = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-007',
-            'amount' => 10000,
-            'customer' => [
-                'name' => 'A',
-                'email' => 'a@example.com',
-            ],
-        ]);
-        $missingKey->assertStatus(422);
+        $created = $this->signedPost('/api/v1/payments', $this->validPayload(), [
+            'X-Idempotency-Key' => 'idem-cancel-terminal',
+        ])->assertStatus(201);
 
-        $badFields = $this->signedPost('/api/v1/payments', [
-            'externalOrderId' => 'ORD-2026-007',
-            'amount' => 0,
-            'currency' => 'USD',
-            'redirectUrl' => 'ftp://example.com/return',
-            'customer' => [
-                'name' => 'A',
-                'email' => 'not-an-email',
-            ],
-        ], ['X-Idempotency-Key' => 'idem-val-001']);
-        $badFields->assertStatus(422);
+        $referenceId = $created->json('data.referenceId');
+        Payment::query()->where('reference_id', $referenceId)->update([
+            'status' => PaymentStatus::PAID,
+            'paid_at' => now(),
+        ]);
+
+        $this->signedPost("/api/v1/payments/{$referenceId}/cancel")
+            ->assertStatus(409)
+            ->assertJsonPath('errorCode', 'PAYMENT_NOT_CANCELLABLE');
     }
 }

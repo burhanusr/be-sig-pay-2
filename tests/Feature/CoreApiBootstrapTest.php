@@ -142,13 +142,13 @@ class CoreApiBootstrapTest extends TestCase
             ]);
     }
 
-    public function test_vendor_callback_unexpected_error_is_rendered_by_api_exception_handler(): void
+    public function test_gateway_webhook_unexpected_error_is_rendered_by_api_exception_handler(): void
     {
-        Route::post('/api/v1/callbacks/vendors/mock-vendor', function () {
-            throw new \RuntimeException('Unexpected vendor payload failure');
+        Route::post('/api/v1/gateways/mock-gateway/webhook', function () {
+            throw new \RuntimeException('Unexpected gateway payload failure');
         });
 
-        $this->postJson('/api/v1/callbacks/vendors/mock-vendor', ['raw' => 'data'])
+        $this->postJson('/api/v1/gateways/mock-gateway/webhook', ['raw' => 'data'])
             ->assertStatus(500)
             ->assertJsonMissingPath('type')
             ->assertJson([

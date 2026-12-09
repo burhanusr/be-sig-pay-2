@@ -3,332 +3,343 @@
 namespace Modules\Payment\Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
+use Modules\Auth\Database\Seeders\AuthDatabaseSeeder;
 use Modules\Auth\Enums\UserRole;
 use Modules\Auth\Models\User;
-use Modules\Payment\Enums\CallbackProcessingStatus;
+use Modules\Gateway\Database\Seeders\GatewayDatabaseSeeder;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentChannel;
+use Modules\Gateway\Models\PaymentGateway;
+use Modules\Payment\Enums\GatewayWebhookProcessingStatus;
 use Modules\Payment\Enums\PaymentAnomalyFlag;
 use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
+use Modules\Payment\Events\PaymentStatusChanged;
+use Modules\Payment\Models\GatewayWebhook;
 use Modules\Payment\Models\Payment;
 use Modules\Payment\Models\PaymentAttempt;
-use Modules\Payment\Models\VendorCallback;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Database\Seeders\VendorDatabaseSeeder;
-use Modules\Vendor\Enums\VendorEnvironment;
-use Modules\Vendor\Models\VendorAccount;
-use Modules\Vendor\Models\VendorChannel;
 use Tests\TestCase;
 
 class PaymentAdminApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    private PaymentGateway $gateway;
+
+    private PaymentChannel $vaChannel;
+
+    private Tenant $sandboxTenant;
+
+    private Tenant $productionTenant;
+
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->seed(VendorDatabaseSeeder::class);
-    }
+        config([
+            'sigpay.frontend_checkout_url' => 'https://pay.sig.co.id/checkout',
+            'gateway.gateways.e2pay.sandbox' => [
+                'merchant_id' => 'SB_test_merchant',
+                'verify_key' => 'test_verify_key',
+                'secret_key' => 'test_secret_key',
+                'extended_vcode' => false,
+                'payment_base_url' => 'https://sandbox-payment.fiuu.com',
+                'api_base_url' => 'https://sandbox-api.fiuu.com',
+            ],
+            'gateway.gateways.e2pay.production' => [
+                'merchant_id' => 'PROD_test_merchant',
+                'verify_key' => 'prod_verify_key',
+                'secret_key' => 'prod_secret_key',
+                'extended_vcode' => false,
+                'payment_base_url' => 'https://pay.fiuu.com',
+                'api_base_url' => 'https://api.fiuu.com',
+            ],
+        ]);
 
-    private function createUser(UserRole $role, bool $isActive = true): User
-    {
-        return User::create([
-            'name' => 'Test '.$role->value,
-            'email' => $role->value.($isActive ? '' : '.inactive').'@sigpay.id',
-            'password' => 'Password@123!',
-            'role' => $role,
-            'is_active' => $isActive,
-            'auth_provider' => 'local_rbac',
+        $this->seed(AuthDatabaseSeeder::class);
+        $this->seed(GatewayDatabaseSeeder::class);
+
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->vaChannel = PaymentChannel::query()
+            ->where('payment_gateway_id', $this->gateway->id)
+            ->where('code', 'E2PAY_BCA_VA')
+            ->firstOrFail();
+
+        $this->sandboxTenant = Tenant::create([
+            'name' => 'SIG Connect Sandbox',
+            'app_id' => 'sig-connect-sb',
+            'environment' => Environment::SANDBOX,
+            'payment_gateway_id' => $this->gateway->id,
+            'api_key' => 'sig_adminsb123456789012345678901234',
+            'secret_key' => 'sk_adminsbsecret123456789012345678901234567890',
+            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'is_active' => true,
+        ]);
+
+        $this->productionTenant = Tenant::create([
+            'name' => 'SIG Connect Production',
+            'app_id' => 'sig-connect-prod',
+            'environment' => Environment::PRODUCTION,
+            'payment_gateway_id' => $this->gateway->id,
+            'api_key' => 'sig_adminprod1234567890123456789012',
+            'secret_key' => 'sk_adminprodsecret1234567890123456789012345678',
+            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'is_active' => true,
         ]);
     }
 
-    private function createTenant(string $appId = 'lims-app', bool $isActive = true): Tenant
+    private function createUserWithRole(string $role, bool $isActive = true): User
     {
-        return Tenant::create([
-            'name' => 'Tenant '.$appId,
-            'app_id' => $appId,
-            'sandbox_api_key' => 'sbx_key_'.$appId,
-            'sandbox_secret_key' => 'sbx_secret_'.$appId,
-            'prod_api_key' => 'prd_key_'.$appId,
-            'prod_secret_key' => 'prd_secret_'.$appId,
+        return User::create([
+            'name' => ucfirst($role),
+            'email' => $role.'-'.uniqid().'@sigpay.id',
+            'password' => 'password123',
+            'role' => UserRole::from($role),
             'is_active' => $isActive,
         ]);
     }
 
     public function test_admin_payments_index_supports_pagination_search_filters_and_sorting(): void
     {
-        Sanctum::actingAs($this->createUser(UserRole::VIEWER));
+        Sanctum::actingAs($this->createUserWithRole('viewer'));
 
-        $tenantA = $this->createTenant('tenant-a');
-        $tenantB = $this->createTenant('tenant-b');
-
-        $payment1 = Payment::create([
-            'tenant_id' => $tenantA->id,
-            'environment' => VendorEnvironment::SANDBOX,
-            'reference_id' => 'PAY-ALPHA-001',
-            'external_order_id' => 'ORD-ALPHA-001',
-            'idempotency_key' => 'idem-1',
-            'checkout_token' => 'chk-1',
-            'amount' => 10000,
+        Payment::create([
+            'tenant_id' => $this->sandboxTenant->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'environment' => Environment::SANDBOX,
+            'reference_id' => 'PAY-ADM-001',
+            'external_order_id' => 'ORD-ADM-001',
+            'idempotency_key' => 'idem-adm-1',
+            'idempotency_hash' => hash('sha256', 'idem-adm-1'),
+            'checkout_token' => bin2hex(random_bytes(32)),
+            'amount' => 100000,
             'currency' => 'IDR',
             'status' => PaymentStatus::PENDING,
-            'anomaly_flag' => PaymentAnomalyFlag::NONE,
-            'customer_name' => 'Alice',
-            'customer_email' => 'alice@example.com',
-            'customer_phone' => '08123456789',
-            'expires_at' => now()->addMinutes(30),
+            'customer_name' => 'Budi',
+            'customer_email' => 'budi@example.com',
+            'customer_phone' => '081299887766',
+            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'expires_at' => now()->addHour(),
         ]);
 
         Payment::create([
-            'tenant_id' => $tenantB->id,
-            'environment' => VendorEnvironment::PRODUCTION,
-            'reference_id' => 'PAY-BETA-002',
-            'external_order_id' => 'ORD-BETA-002',
-            'idempotency_key' => 'idem-2',
-            'checkout_token' => 'chk-2',
-            'amount' => 50000,
+            'tenant_id' => $this->productionTenant->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'environment' => Environment::PRODUCTION,
+            'reference_id' => 'PAY-ADM-002',
+            'external_order_id' => 'ORD-ADM-002',
+            'idempotency_key' => 'idem-adm-2',
+            'idempotency_hash' => hash('sha256', 'idem-adm-2'),
+            'checkout_token' => bin2hex(random_bytes(32)),
+            'amount' => 250000,
             'currency' => 'IDR',
-            'status' => PaymentStatus::PAID,
-            'anomaly_flag' => PaymentAnomalyFlag::LATE_PAYMENT_AFTER_EXPIRY,
-            'customer_name' => 'Bob',
-            'customer_email' => 'bob@example.com',
-            'customer_phone' => '08123456780',
-            'expires_at' => now()->addMinutes(30),
-            'paid_at' => now(),
+            'status' => PaymentStatus::EXPIRED,
+            'anomaly_flag' => PaymentAnomalyFlag::LATE_PAYMENT,
+            'customer_name' => 'Siti',
+            'customer_email' => 'siti@example.com',
+            'customer_phone' => '081299887755',
+            'redirect_url' => 'https://connect.sig.co.id/payment/result',
+            'expires_at' => now()->subHour(),
         ]);
 
-        $response = $this->getJson('/api/v1/admin/payments?tenantId='.$tenantA->id.'&environment=sandbox&status=PENDING&anomalyFlag=NONE&search=ALPHA&sortField=amount&sortDirection=asc&perPage=10');
+        $response = $this->getJson('/api/v1/admin/payments?environment=production&anomalyFlag=LATE_PAYMENT&search=ORD-ADM-002');
 
         $response->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonCount(1, 'data.data')
-            ->assertJsonPath('data.data.0.id', $payment1->id)
-            ->assertJsonPath('data.data.0.referenceId', 'PAY-ALPHA-001')
-            ->assertJsonPath('data.data.0.tenant.id', $tenantA->id)
-            ->assertJsonPath('data.data.0.tenant.appId', 'tenant-a')
-            ->assertJsonStructure([
-                'data' => [
-                    'data',
-                    'links',
-                    'meta',
-                ],
-            ]);
+            ->assertJsonPath('data.data.0.referenceId', 'PAY-ADM-002')
+            ->assertJsonPath('data.data.0.anomalyFlag', 'LATE_PAYMENT')
+            ->assertJsonPath('data.data.0.paymentGateway.code', 'e2pay');
     }
 
     public function test_admin_payments_show_returns_detail_with_attempts_and_404_for_unknown_uuid(): void
     {
-        Sanctum::actingAs($this->createUser(UserRole::VIEWER));
-
-        $tenant = $this->createTenant('tenant-show');
-        $vendorAccount = VendorAccount::query()->firstOrFail();
-        $vendorChannel = VendorChannel::query()->where('vendor_id', $vendorAccount->vendor_id)->firstOrFail();
+        Sanctum::actingAs($this->createUserWithRole('viewer'));
 
         $payment = Payment::create([
-            'tenant_id' => $tenant->id,
-            'environment' => VendorEnvironment::SANDBOX,
+            'tenant_id' => $this->sandboxTenant->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'environment' => Environment::SANDBOX,
             'reference_id' => 'PAY-SHOW-001',
             'external_order_id' => 'ORD-SHOW-001',
             'idempotency_key' => 'idem-show-1',
-            'checkout_token' => 'chk-show-1',
-            'amount' => 25000,
+            'idempotency_hash' => hash('sha256', 'idem-show-1'),
+            'checkout_token' => bin2hex(random_bytes(32)),
+            'amount' => 150000,
             'currency' => 'IDR',
             'status' => PaymentStatus::PENDING,
-            'anomaly_flag' => PaymentAnomalyFlag::NONE,
-            'customer_name' => 'Charlie',
-            'customer_email' => 'charlie@example.com',
-            'customer_phone' => '08123456781',
-            'expires_at' => now()->addMinutes(30),
+            'customer_name' => 'Budi',
+            'customer_email' => 'budi@example.com',
+            'customer_phone' => '081299887766',
+            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'expires_at' => now()->addHour(),
         ]);
 
         PaymentAttempt::create([
             'payment_id' => $payment->id,
-            'vendor_account_id' => $vendorAccount->id,
-            'vendor_channel_id' => $vendorChannel->id,
-            'payment_channel_code' => 'QRIS',
-            'vendor_order_id' => 'VORD-SHOW-001',
-            'amount' => 25000,
+            'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $this->vaChannel->id,
+            'gateway_order_id' => 'ATT-SHOW-001',
+            'channel_code' => $this->vaChannel->code,
+            'amount' => 150000,
+            'currency' => 'IDR',
             'status' => PaymentAttemptStatus::PENDING,
-            'expires_at' => now()->addMinutes(15),
+            'instruction_type' => 'VA_NUMBER',
+            'instruction_payload' => ['vaNumber' => '123456'],
+            'expires_at' => now()->addHour(),
         ]);
 
-        $response = $this->getJson('/api/v1/admin/payments/'.$payment->id);
-
-        $response->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $payment->id)
-            ->assertJsonPath('data.tenant.id', $tenant->id)
-            ->assertJsonCount(1, 'data.attempts')
-            ->assertJsonPath('data.attempts.0.vendorOrderId', 'VORD-SHOW-001')
-            ->assertJsonPath('data.attempts.0.vendorAccount.id', $vendorAccount->id)
-            ->assertJsonPath('data.attempts.0.vendorAccount.vendor.code', $vendorAccount->vendor->code->value)
-            ->assertJsonMissingPath('data.attempts.0.vendorAccount.credentials');
+        $this->getJson("/api/v1/admin/payments/{$payment->id}")
+            ->assertOk()
+            ->assertJsonPath('data.referenceId', 'PAY-SHOW-001')
+            ->assertJsonPath('data.attempts.0.gatewayOrderId', 'ATT-SHOW-001')
+            ->assertJsonPath('data.attempts.0.paymentGateway.code', 'e2pay')
+            ->assertJsonPath('data.attempts.0.paymentChannel.code', 'E2PAY_BCA_VA');
 
         $this->getJson('/api/v1/admin/payments/00000000-0000-0000-0000-000000000000')
-            ->assertNotFound();
+            ->assertStatus(404);
     }
 
-    public function test_admin_can_create_sandbox_demo_payment_and_viewer_is_forbidden(): void
+    public function test_admin_can_create_sandbox_demo_payment_and_rejects_production_tenant_and_viewer(): void
     {
-        $tenant = $this->createTenant('tenant-demo');
+        Sanctum::actingAs($this->createUserWithRole('viewer'));
 
-        Sanctum::actingAs($this->createUser(UserRole::VIEWER));
         $this->postJson('/api/v1/admin/payments/demo', [
-            'tenantId' => $tenant->id,
-            'amount' => 15000,
-        ])->assertForbidden();
+            'tenantId' => $this->sandboxTenant->id,
+            'amount' => 50000,
+        ])->assertStatus(403);
 
-        Sanctum::actingAs($this->createUser(UserRole::OPERATOR));
+        Sanctum::actingAs($this->createUserWithRole('operator'));
+
+        $this->postJson('/api/v1/admin/payments/demo', [
+            'tenantId' => $this->productionTenant->id,
+            'amount' => 50000,
+        ])->assertStatus(422)
+            ->assertJsonPath('errorCode', 'DEMO_PAYMENT_REQUIRES_SANDBOX_TENANT');
+
         $response = $this->postJson('/api/v1/admin/payments/demo', [
-            'tenantId' => $tenant->id,
-            'amount' => 15000,
-            'externalOrderId' => 'DEMO-ORD-001',
-            'customer' => [
-                'name' => 'Demo User',
-                'email' => 'demo@sigpay.id',
-                'phone' => '08123456789',
-            ],
-            'redirectUrl' => 'https://sandbox.sigpay.id/return',
+            'tenantId' => $this->sandboxTenant->id,
+            'amount' => 50000,
+            'description' => 'Manual Sandbox QA',
         ]);
 
         $response->assertCreated()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.tenantId', $tenant->id)
             ->assertJsonPath('data.environment', 'sandbox')
-            ->assertJsonPath('data.amount', 15000)
-            ->assertJsonPath('data.externalOrderId', 'DEMO-ORD-001')
+            ->assertJsonPath('data.amount', 50000)
             ->assertJsonPath('data.status', 'PENDING');
 
-        $this->assertNotEmpty($response->json('data.checkoutUrl'));
+        $checkoutUrl = $response->json('data.checkoutUrl');
+        $this->assertIsString($checkoutUrl);
+        $this->assertStringStartsWith('https://pay.sig.co.id/checkout/', $checkoutUrl);
     }
 
     public function test_admin_manual_sync_handles_success_and_error_states_and_rbac(): void
     {
-        $tenant = $this->createTenant('tenant-sync');
-        $vendorAccount = VendorAccount::query()->firstOrFail();
-        $vendorChannel = VendorChannel::query()->where('vendor_id', $vendorAccount->vendor_id)->firstOrFail();
+        Event::fake([PaymentStatusChanged::class]);
 
-        $paidPayment = Payment::create([
-            'tenant_id' => $tenant->id,
-            'environment' => VendorEnvironment::SANDBOX,
-            'reference_id' => 'PAY-SYNC-PAID',
-            'external_order_id' => 'ORD-SYNC-PAID',
-            'idempotency_key' => 'idem-sync-paid',
-            'checkout_token' => 'chk-sync-paid',
-            'amount' => 10000,
-            'currency' => 'IDR',
-            'status' => PaymentStatus::PAID,
-            'anomaly_flag' => PaymentAnomalyFlag::NONE,
-            'customer_name' => 'Paid User',
-            'customer_email' => 'paid@example.com',
-            'customer_phone' => '08123456789',
-            'expires_at' => now()->addMinutes(30),
-            'paid_at' => now(),
+        $amount = '150000.00';
+        $tranId = '555123';
+        $statCode = '00';
+        $vrfKey = md5("{$amount}test_secret_keySB_test_merchant{$tranId}{$statCode}");
+
+        Http::fake([
+            'https://sandbox-api.fiuu.com/RMS/q_by_tid.php' => Http::response([
+                'StatCode' => $statCode,
+                'StatName' => 'captured',
+                'TranID' => $tranId,
+                'Amount' => $amount,
+                'Domain' => 'SB_test_merchant',
+                'VrfKey' => $vrfKey,
+            ], 200),
         ]);
 
-        $noAttemptPayment = Payment::create([
-            'tenant_id' => $tenant->id,
-            'environment' => VendorEnvironment::SANDBOX,
-            'reference_id' => 'PAY-SYNC-NONE',
-            'external_order_id' => 'ORD-SYNC-NONE',
-            'idempotency_key' => 'idem-sync-none',
-            'checkout_token' => 'chk-sync-none',
-            'amount' => 10000,
+        $payment = Payment::create([
+            'tenant_id' => $this->sandboxTenant->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'environment' => Environment::SANDBOX,
+            'reference_id' => 'PAY-SYNC-001',
+            'external_order_id' => 'ORD-SYNC-001',
+            'idempotency_key' => 'idem-sync-1',
+            'idempotency_hash' => hash('sha256', 'idem-sync-1'),
+            'checkout_token' => bin2hex(random_bytes(32)),
+            'amount' => 150000,
             'currency' => 'IDR',
             'status' => PaymentStatus::PENDING,
-            'anomaly_flag' => PaymentAnomalyFlag::NONE,
-            'customer_name' => 'No Attempt User',
-            'customer_email' => 'none@example.com',
-            'customer_phone' => '08123456789',
-            'expires_at' => now()->addMinutes(30),
+            'customer_name' => 'Budi',
+            'customer_email' => 'budi@example.com',
+            'customer_phone' => '081299887766',
+            'redirect_url' => 'https://sandbox.connect.sig.co.id/payment/result',
+            'expires_at' => now()->addHour(),
         ]);
 
-        $pendingPayment = Payment::create([
-            'tenant_id' => $tenant->id,
-            'environment' => VendorEnvironment::SANDBOX,
-            'reference_id' => 'PAY-SYNC-PEND',
-            'external_order_id' => 'ORD-SYNC-PEND',
-            'idempotency_key' => 'idem-sync-pend',
-            'checkout_token' => 'chk-sync-pend',
-            'amount' => 10000,
-            'currency' => 'IDR',
-            'status' => PaymentStatus::PENDING,
-            'anomaly_flag' => PaymentAnomalyFlag::NONE,
-            'customer_name' => 'Pending User',
-            'customer_email' => 'pend@example.com',
-            'customer_phone' => '08123456789',
-            'expires_at' => now()->addMinutes(30),
-        ]);
+        Sanctum::actingAs($this->createUserWithRole('viewer'));
+        $this->postJson("/api/v1/admin/payments/{$payment->id}/sync")->assertStatus(403);
 
-        PaymentAttempt::create([
-            'payment_id' => $pendingPayment->id,
-            'vendor_account_id' => $vendorAccount->id,
-            'vendor_channel_id' => $vendorChannel->id,
-            'payment_channel_code' => 'QRIS',
-            'vendor_order_id' => 'VORD-SYNC-PEND',
-            'amount' => 10000,
-            'status' => PaymentAttemptStatus::PENDING,
-            'expires_at' => now()->addMinutes(15),
-        ]);
-
-        Sanctum::actingAs($this->createUser(UserRole::VIEWER));
-        $this->postJson('/api/v1/admin/payments/'.$pendingPayment->id.'/sync')
-            ->assertForbidden();
-
-        Sanctum::actingAs($this->createUser(UserRole::OPERATOR));
-
-        $this->postJson('/api/v1/admin/payments/'.$paidPayment->id.'/sync')
-            ->assertStatus(409)
-            ->assertJsonPath('errorCode', 'PAYMENT_ALREADY_PAID');
-
-        $this->postJson('/api/v1/admin/payments/'.$noAttemptPayment->id.'/sync')
+        Sanctum::actingAs($this->createUserWithRole('operator'));
+        $this->postJson("/api/v1/admin/payments/{$payment->id}/sync")
             ->assertStatus(422)
             ->assertJsonPath('errorCode', 'NO_ATTEMPT_TO_SYNC');
 
-        $this->postJson('/api/v1/admin/payments/'.$pendingPayment->id.'/sync')
+        PaymentAttempt::create([
+            'payment_id' => $payment->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $this->vaChannel->id,
+            'gateway_order_id' => 'ATT-SYNC-001',
+            'gateway_reference_id' => $tranId,
+            'channel_code' => $this->vaChannel->code,
+            'amount' => 150000,
+            'currency' => 'IDR',
+            'status' => PaymentAttemptStatus::PENDING,
+            'instruction_type' => 'VA_NUMBER',
+            'instruction_payload' => ['vaNumber' => '123456'],
+            'expires_at' => now()->addHour(),
+        ]);
+
+        $this->postJson("/api/v1/admin/payments/{$payment->id}/sync")
             ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('data.id', $pendingPayment->id);
+            ->assertJsonPath('data.status', 'PAID');
+
+        $this->postJson("/api/v1/admin/payments/{$payment->id}/sync")
+            ->assertStatus(409)
+            ->assertJsonPath('errorCode', 'PAYMENT_ALREADY_PAID');
     }
 
-    public function test_admin_vendor_callbacks_index_supports_filters_sorting_and_inactive_user_is_blocked(): void
+    public function test_admin_gateway_webhooks_index_supports_filters_and_sorting(): void
     {
-        $inactiveUser = $this->createUser(UserRole::SUPER_ADMIN, false);
-        Sanctum::actingAs($inactiveUser);
-        $this->getJson('/api/v1/admin/vendor-callbacks')->assertForbidden();
+        Sanctum::actingAs($this->createUserWithRole('viewer'));
 
-        Sanctum::actingAs($this->createUser(UserRole::VIEWER));
-
-        $callback1 = VendorCallback::create([
-            'vendor_code' => 'midtrans',
-            'vendor_order_id' => 'VORD-CB-001',
-            'vendor_reference_id' => 'VREF-CB-001',
-            'headers' => ['x-signature' => 'sig1'],
-            'payload' => ['order_id' => 'VORD-CB-001'],
+        GatewayWebhook::create([
+            'gateway_code' => 'e2pay',
+            'gateway_order_id' => 'ATT-WH-001',
             'signature_valid' => true,
-            'processing_status' => CallbackProcessingStatus::PROCESSED,
-            'processed_at' => now(),
+            'headers' => ['content-type' => ['application/x-www-form-urlencoded']],
+            'payload' => ['orderid' => 'ATT-WH-001'],
+            'processing_status' => GatewayWebhookProcessingStatus::PROCESSED,
+            'note' => null,
         ]);
 
-        VendorCallback::create([
-            'vendor_code' => 'xendit',
-            'vendor_order_id' => 'VORD-CB-002',
-            'headers' => [],
-            'payload' => ['external_id' => 'VORD-CB-002'],
+        GatewayWebhook::create([
+            'gateway_code' => 'e2pay',
+            'gateway_order_id' => 'ATT-WH-002',
             'signature_valid' => false,
-            'processing_status' => CallbackProcessingStatus::FAILED,
-            'error_message' => 'Invalid signature',
+            'headers' => [],
+            'payload' => ['orderid' => 'ATT-WH-002'],
+            'processing_status' => GatewayWebhookProcessingStatus::FAILED,
+            'note' => 'Invalid webhook signature',
         ]);
 
-        $response = $this->getJson('/api/v1/admin/vendor-callbacks?vendorCode=midtrans&processingStatus=PROCESSED&signatureValid=1&search=CB-001&sortField=createdAt&sortDirection=asc&perPage=10');
+        $response = $this->getJson('/api/v1/admin/gateway-webhooks?gatewayCode=e2pay&processingStatus=FAILED&signatureValid=0&search=ATT-WH-002');
 
         $response->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonCount(1, 'data.data')
-            ->assertJsonPath('data.data.0.id', $callback1->id)
-            ->assertJsonPath('data.data.0.vendorCode', 'midtrans')
-            ->assertJsonPath('data.data.0.vendorOrderId', 'VORD-CB-001')
-            ->assertJsonPath('data.data.0.signatureValid', true)
-            ->assertJsonPath('data.data.0.processingStatus', 'PROCESSED');
+            ->assertJsonPath('data.data.0.gatewayOrderId', 'ATT-WH-002')
+            ->assertJsonPath('data.data.0.signatureValid', false)
+            ->assertJsonPath('data.data.0.processingStatus', 'FAILED');
     }
 }

@@ -4,19 +4,19 @@ namespace Modules\Payment\Services;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Modules\Gateway\Data\GatewayStatusRequest;
+use Modules\Gateway\Services\GatewayService;
 use Modules\Payment\Enums\PaymentAnomalyFlag;
 use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\Payment;
 use Modules\Payment\Models\PaymentAttempt;
-use Modules\Vendor\Data\VendorStatusRequest;
-use Modules\Vendor\Services\VendorService;
 
 class ReconciliationService
 {
     public function __construct(
-        private readonly VendorService $vendorService,
+        private readonly GatewayService $gatewayService,
     ) {}
 
     public function expireStalePayments(): int
@@ -78,7 +78,7 @@ class ReconciliationService
         $graceMinutes = (int) config('sigpay.reconciliation.post_expiry_grace_minutes', 15);
 
         $attempts = PaymentAttempt::query()
-            ->with(['payment', 'vendorAccount.vendor'])
+            ->with(['payment', 'paymentGateway'])
             ->where('status', PaymentAttemptStatus::PENDING)
             ->where('created_at', '<=', now()->subMinutes($minAgeMinutes))
             ->whereHas('payment', function ($query) use ($graceMinutes): void {
@@ -97,7 +97,7 @@ class ReconciliationService
                 Log::warning('Payment attempt reconciliation failed', [
                     'payment_attempt_id' => $attempt->id,
                     'payment_id' => $attempt->payment_id,
-                    'vendor_order_id' => $attempt->vendor_order_id,
+                    'gateway_order_id' => $attempt->gateway_order_id,
                     'error' => $exception->getMessage(),
                 ]);
             }
@@ -108,28 +108,27 @@ class ReconciliationService
 
     public function reconcileAttempt(PaymentAttempt $attempt): bool
     {
-        $account = $attempt->vendorAccount;
+        $paymentGateway = $attempt->paymentGateway;
         $payment = $attempt->payment;
 
-        if ($account === null || $payment === null) {
+        if ($paymentGateway === null || $payment === null) {
             return false;
         }
 
-        $adapter = $this->vendorService->adapterFor($account);
-        $result = $adapter->checkStatus($account, new VendorStatusRequest(
-            vendorOrderId: (string) $attempt->vendor_order_id,
-            vendorReferenceId: $attempt->vendor_reference_id,
+        $adapter = $this->gatewayService->adapterFor($paymentGateway);
+        $result = $adapter->checkStatus($paymentGateway, new GatewayStatusRequest(
+            gatewayOrderId: (string) $attempt->gateway_order_id,
+            gatewayReferenceId: $attempt->gateway_reference_id,
             amount: (int) $payment->amount,
-            currency: (string) $payment->currency,
-        ));
+        ), $payment->environment);
 
-        $vendorStatus = strtoupper(trim($result->status));
+        $gatewayStatus = strtoupper(trim($result->status));
 
-        if ($vendorStatus === 'PENDING') {
+        if ($gatewayStatus === 'PENDING') {
             return false;
         }
 
-        return DB::transaction(function () use ($payment, $attempt, $result, $vendorStatus): bool {
+        return DB::transaction(function () use ($payment, $attempt, $result, $gatewayStatus): bool {
             /** @var Payment $lockedPayment */
             $lockedPayment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
             /** @var PaymentAttempt $lockedAttempt */
@@ -139,18 +138,21 @@ class ReconciliationService
                 return false;
             }
 
-            $vendorRef = $result->vendorReferenceId ?? $lockedAttempt->vendor_reference_id;
+            $gatewayRef = $result->gatewayReferenceId ?? $lockedAttempt->gateway_reference_id;
 
-            if ($vendorStatus === 'PAID') {
+            if ($gatewayStatus === 'PAID') {
+                $now = now();
+
                 if ($lockedPayment->status === PaymentStatus::PENDING) {
                     $lockedAttempt->update([
                         'status' => PaymentAttemptStatus::PAID,
-                        'vendor_reference_id' => $vendorRef,
+                        'gateway_reference_id' => $gatewayRef,
+                        'paid_at' => $now,
                     ]);
 
                     $lockedPayment->update([
                         'status' => PaymentStatus::PAID,
-                        'paid_at' => now(),
+                        'paid_at' => $now,
                     ]);
 
                     DB::afterCommit(function () use ($lockedPayment): void {
@@ -167,7 +169,8 @@ class ReconciliationService
                 if ($lockedPayment->status === PaymentStatus::PAID) {
                     $lockedAttempt->update([
                         'status' => PaymentAttemptStatus::PAID,
-                        'vendor_reference_id' => $vendorRef,
+                        'gateway_reference_id' => $gatewayRef,
+                        'paid_at' => $now,
                     ]);
 
                     $lockedPayment->update([
@@ -179,7 +182,8 @@ class ReconciliationService
 
                 $lockedAttempt->update([
                     'status' => PaymentAttemptStatus::PAID,
-                    'vendor_reference_id' => $vendorRef,
+                    'gateway_reference_id' => $gatewayRef,
+                    'paid_at' => $now,
                 ]);
 
                 $lockedPayment->update([
@@ -189,10 +193,10 @@ class ReconciliationService
                 return true;
             }
 
-            if (in_array($vendorStatus, ['FAILED', 'EXPIRED', 'CANCELLED'], true)) {
+            if (in_array($gatewayStatus, ['FAILED', 'EXPIRED', 'CANCELLED'], true)) {
                 $lockedAttempt->update([
-                    'status' => PaymentAttemptStatus::from($vendorStatus),
-                    'vendor_reference_id' => $vendorRef,
+                    'status' => PaymentAttemptStatus::from($gatewayStatus),
+                    'gateway_reference_id' => $gatewayRef,
                 ]);
 
                 return true;

@@ -10,7 +10,6 @@ use Modules\Payment\Http\Requests\CreatePaymentRequest;
 use Modules\Payment\Http\Resources\PaymentResource;
 use Modules\Payment\Services\PaymentService;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
 
 class PaymentController extends Controller
 {
@@ -31,22 +30,18 @@ class PaymentController extends Controller
 
         /** @var Tenant $tenant */
         $tenant = $request->attributes->get('tenant');
-        /** @var VendorEnvironment $environment */
-        $environment = $request->attributes->get('tenant_environment');
 
         $dto = [
             'externalOrderId' => $request->validated('externalOrderId'),
             'amount' => $request->validated('amount'),
             'currency' => $request->validated('currency'),
             'description' => $request->validated('description'),
-            'paymentChannel' => $request->validated('paymentChannel'),
             'customer' => $request->validated('customer'),
             'metadata' => $request->validated('metadata'),
-            'expiresAt' => $request->validated('expiresAt'),
             'redirectUrl' => $request->validated('redirectUrl'),
         ];
 
-        $result = $this->paymentService->create($tenant, $environment, $idempotencyKey, $dto);
+        $result = $this->paymentService->create($tenant, $idempotencyKey, $dto);
 
         return response()
             ->success((new PaymentResource($result['payment']))->resolve($request))
@@ -57,10 +52,8 @@ class PaymentController extends Controller
     {
         /** @var Tenant $tenant */
         $tenant = $request->attributes->get('tenant');
-        /** @var VendorEnvironment $environment */
-        $environment = $request->attributes->get('tenant_environment');
 
-        $payment = $this->paymentService->findForTenant($tenant, $environment, $referenceId);
+        $payment = $this->paymentService->findForTenant($tenant, $referenceId);
 
         return response()->success((new PaymentResource($payment))->resolve($request));
     }
@@ -69,10 +62,8 @@ class PaymentController extends Controller
     {
         /** @var Tenant $tenant */
         $tenant = $request->attributes->get('tenant');
-        /** @var VendorEnvironment $environment */
-        $environment = $request->attributes->get('tenant_environment');
 
-        $payment = $this->paymentService->cancel($tenant, $environment, $referenceId);
+        $payment = $this->paymentService->cancel($tenant, $referenceId);
 
         return response()->success((new PaymentResource($payment))->resolve($request));
     }

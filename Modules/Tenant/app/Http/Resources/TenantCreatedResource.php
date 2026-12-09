@@ -12,8 +12,7 @@ class TenantCreatedResource extends TenantResource
     public function toArray(Request $request): array
     {
         return array_merge(parent::toArray($request), [
-            'sandboxSecretKey' => $this->sandbox_secret_key,
-            'prodSecretKey' => $this->prod_secret_key,
+            'secretKey' => $this->secret_key,
         ]);
     }
 }

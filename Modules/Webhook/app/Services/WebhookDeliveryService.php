@@ -6,6 +6,7 @@ use App\Exceptions\BusinessException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Models\Payment;
 use Modules\Tenant\Services\TenantService;
@@ -85,7 +86,7 @@ class WebhookDeliveryService
             throw new BusinessException('WEBHOOK_DELIVERY_IN_PROGRESS', 409, 'Webhook delivery is currently in progress.');
         }
 
-        $targetUrl = $this->tenantService->resolveWebhookUrl($delivery->tenant, $delivery->payment->environment);
+        $targetUrl = $this->tenantService->resolveWebhookUrl($delivery->tenant);
 
         if ($targetUrl === null || $targetUrl === '') {
             throw new BusinessException(
@@ -114,10 +115,10 @@ class WebhookDeliveryService
             return null;
         }
 
-        $payment->loadMissing(['tenant', 'attempts']);
+        $payment->loadMissing(['tenant', 'paymentGateway', 'attempts']);
         $tenant = $payment->tenant;
 
-        $targetUrl = $this->tenantService->resolveWebhookUrl($tenant, $payment->environment);
+        $targetUrl = $this->tenantService->resolveWebhookUrl($tenant);
 
         if ($targetUrl === null || $targetUrl === '') {
             Log::info('Skipping outbound webhook: tenant webhook URL not configured.', [
@@ -131,7 +132,7 @@ class WebhookDeliveryService
         }
 
         $paidAttempt = $payment->attempts
-            ->where('status', PaymentStatus::PAID)
+            ->where('status', PaymentAttemptStatus::PAID)
             ->sortByDesc('created_at')
             ->first();
 
@@ -139,19 +140,18 @@ class WebhookDeliveryService
             ->sortByDesc('created_at')
             ->first();
 
-        $paymentChannel = $paidAttempt?->payment_channel_code
-            ?? $latestAttempt?->payment_channel_code
-            ?? $payment->payment_channel_code;
+        $channelCode = $paidAttempt?->channel_code ?? $latestAttempt?->channel_code;
 
         $payload = [
             'event' => $webhookEvent->value,
             'referenceId' => $payment->reference_id,
             'externalOrderId' => $payment->external_order_id,
             'environment' => $payment->environment->value,
+            'gatewayCode' => $payment->paymentGateway?->code,
             'amount' => $payment->amount,
             'currency' => $payment->currency,
             'status' => $newStatus->value,
-            'paymentChannel' => $paymentChannel,
+            'channelCode' => $channelCode,
             'paidAt' => $payment->paid_at?->toIso8601String(),
             'timestamp' => now()->toIso8601String(),
         ];
@@ -185,14 +185,12 @@ class WebhookDeliveryService
             return;
         }
 
-        $payment = $delivery->payment;
         $tenant = $delivery->tenant;
 
         $rawJsonBody = (string) json_encode($delivery->payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $timestamp = time();
         $signature = $this->tenantService->signOutboundWebhook(
             $tenant,
-            $payment->environment,
             $timestamp,
             $rawJsonBody,
         );

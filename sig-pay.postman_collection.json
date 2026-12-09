@@ -1,50 +1,23 @@
-{
+﻿{
   "info": {
     "name": "SIG Pay v2",
-    "description": "Postman Collection untuk be-sig-pay-2. Diperbarui secara bertahap setiap modul selesai diimplementasikan.",
+    "description": "Postman Collection untuk be-sig-pay-2 (v1 API Contract): Auth, Gateway Admin, Tenant Admin, S2S Payments, Hosted Checkout, Inbound Gateway Webhook/Redirect, dan Admin Payments & Webhooks.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    {
-      "key": "baseUrl",
-      "value": "http://localhost:8000",
-      "type": "string"
-    },
-    {
-      "key": "accessToken",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "captchaId",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "vendorId",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "paymentMethodId",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "paymentChannelId",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "vendorChannelId",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "webhookDeliveryId",
-      "value": "",
-      "type": "string"
-    }
+    { "key": "baseUrl", "value": "http://localhost:8000", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "captchaId", "value": "", "type": "string" },
+    { "key": "gatewayId", "value": "", "type": "string" },
+    { "key": "gatewayCode", "value": "e2pay", "type": "string" },
+    { "key": "paymentChannelId", "value": "", "type": "string" },
+    { "key": "tenantId", "value": "", "type": "string" },
+    { "key": "tenantApiKey", "value": "", "type": "string" },
+    { "key": "tenantSecretKey", "value": "", "type": "string" },
+    { "key": "paymentId", "value": "", "type": "string" },
+    { "key": "referenceId", "value": "", "type": "string" },
+    { "key": "checkoutToken", "value": "", "type": "string" },
+    { "key": "webhookDeliveryId", "value": "", "type": "string" }
   ],
   "item": [
     {
@@ -55,19 +28,12 @@
           "request": {
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" }
             ],
             "url": {
               "raw": "{{baseUrl}}/up",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "up"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["up"]
             }
           }
         }
@@ -105,24 +71,13 @@
           "request": {
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/captcha",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "captcha"
-              ]
-            },
-            "description": "Menghasilkan SVG CAPTCHA single-use (3 menit). Buka tab Visualize untuk melihat gambarnya; captchaId tersimpan otomatis ke {{captchaId}}."
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "captcha"]
+            }
           }
         },
         {
@@ -130,22 +85,12 @@
           "request": {
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/sso-status",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "sso-status"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "sso-status"]
             }
           }
         },
@@ -168,122 +113,57 @@
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@sigpay.id\",\n  \"password\": \"Admin@123!\",\n  \"captchaId\": \"{{captchaId}}\",\n  \"captchaCode\": \"ISI_KODE_CAPTCHA\"\n}"
+              "raw": "{\n  \"email\": \"superadmin@sigpay.local\",\n  \"password\": \"password\",\n  \"captchaId\": \"{{captchaId}}\",\n  \"captchaCode\": \"ABC123\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/login",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "login"
-              ]
-            },
-            "description": "Jalankan Get CAPTCHA dulu, baca kode pada tab Visualize, lalu isi captchaCode. accessToken tersimpan otomatis ke {{accessToken}}."
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
           }
         },
         {
           "name": "Me",
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/me",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "me"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "me"]
             }
           }
         },
         {
           "name": "Logout",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.response.code === 200) {",
-                  "    pm.collectionVariables.set('accessToken', '');",
-                  "}"
-                ]
-              }
-            }
-          ],
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "POST",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/logout",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "logout"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "logout"]
             }
           }
         }
       ]
     },
     {
-      "name": "Vendors",
+      "name": "Gateway Admin",
       "item": [
         {
-          "name": "List Vendors",
+          "name": "List Gateways",
           "event": [
             {
               "listen": "test",
@@ -291,685 +171,112 @@
                 "type": "text/javascript",
                 "exec": [
                   "const body = pm.response.json();",
-                  "if (body?.data?.data?.[0]?.id) {",
-                  "    pm.collectionVariables.set('vendorId', body.data.data[0].id);",
-                  "}"
+                  "const first = body?.data?.data?.[0];",
+                  "if (first?.id) { pm.collectionVariables.set('gatewayId', first.id); }",
+                  "if (first?.code) { pm.collectionVariables.set('gatewayCode', first.code); }"
                 ]
               }
             }
           ],
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendors?page=1&perPage=15&sortField=name&sortDirection=asc",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendors"
-              ],
+              "raw": "{{baseUrl}}/api/v1/admin/gateways?page=1&perPage=15",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "gateways"],
               "query": [
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "perPage",
-                  "value": "15"
-                },
-                {
-                  "key": "search",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "sortField",
-                  "value": "name"
-                },
-                {
-                  "key": "sortDirection",
-                  "value": "asc"
-                },
-                {
-                  "key": "isActive",
-                  "value": "1",
-                  "disabled": true
-                }
+                { "key": "page", "value": "1" },
+                { "key": "perPage", "value": "15" },
+                { "key": "isActive", "value": "true", "disabled": true },
+                { "key": "driver", "value": "e2pay", "disabled": true },
+                { "key": "search", "value": "", "disabled": true }
               ]
             }
           }
         },
         {
-          "name": "Get Vendor Detail",
+          "name": "Show Gateway",
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendors/{{vendorId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendors",
-                "{{vendorId}}"
-              ]
+              "raw": "{{baseUrl}}/api/v1/admin/gateways/{{gatewayId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "gateways", "{{gatewayId}}"]
             }
           }
         },
         {
-          "name": "Toggle Vendor Status (Kill-Switch)",
+          "name": "Update Gateway Status",
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "PUT",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"isActive\": true\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendors/{{vendorId}}/status",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendors",
-                "{{vendorId}}",
-                "status"
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Vendor Accounts (Admin)",
-      "item": [
-        {
-          "name": "List Vendor Accounts",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-accounts?page=1&perPage=15&sortField=name&sortDirection=asc",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-accounts"
-              ],
-              "query": [
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "perPage",
-                  "value": "15"
-                },
-                {
-                  "key": "search",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "vendorId",
-                  "value": "{{vendorId}}",
-                  "disabled": true
-                },
-                {
-                  "key": "environment",
-                  "value": "sandbox",
-                  "disabled": true
-                },
-                {
-                  "key": "isActive",
-                  "value": "1",
-                  "disabled": true
-                },
-                {
-                  "key": "sortField",
-                  "value": "name"
-                },
-                {
-                  "key": "sortDirection",
-                  "value": "asc"
-                }
-              ]
+              "raw": "{{baseUrl}}/api/v1/admin/gateways/{{gatewayId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "gateways", "{{gatewayId}}", "status"]
             }
           }
         },
-        {
-          "name": "Create Vendor Account",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "POST",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"vendorId\": \"{{vendorId}}\",\n  \"name\": \"E2Pay Sandbox Account\",\n  \"environment\": \"sandbox\",\n  \"credentials\": {\n    \"merchantId\": \"MID-SANDBOX-001\",\n    \"verifyKey\": \"replace-verify-key\",\n    \"secretKey\": \"replace-secret-key\",\n    \"paymentBaseUrl\": \"https://sandbox-payment.fiuu.com\",\n    \"apiBaseUrl\": \"https://sandbox-api.fiuu.com\",\n    \"extendedVcode\": false\n  },\n  \"isActive\": true\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-accounts",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-accounts"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Get Vendor Account Detail",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-accounts/{{vendorAccountId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-accounts",
-                "{{vendorAccountId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Update Vendor Account",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"E2Pay Sandbox Account Updated\",\n  \"credentials\": {\n    \"paymentBaseUrl\": \"https://sandbox-payment.fiuu.com\",\n    \"apiBaseUrl\": \"https://sandbox-api.fiuu.com\",\n    \"extendedVcode\": true\n  },\n  \"isActive\": true\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-accounts/{{vendorAccountId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-accounts",
-                "{{vendorAccountId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Toggle Vendor Account Status (Kill-Switch)",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"isActive\": true\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-accounts/{{vendorAccountId}}/status",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-accounts",
-                "{{vendorAccountId}}",
-                "status"
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Payment Methods (Admin)",
-      "item": [
-        {
-          "name": "List Payment Methods",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payment-methods?page=1&perPage=15&sortField=sortOrder&sortDirection=asc",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "payment-methods"
-              ],
-              "query": [
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "perPage",
-                  "value": "15"
-                },
-                {
-                  "key": "search",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "isActive",
-                  "value": "1",
-                  "disabled": true
-                },
-                {
-                  "key": "sortField",
-                  "value": "sortOrder"
-                },
-                {
-                  "key": "sortDirection",
-                  "value": "asc"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Update Payment Method",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Virtual Account\",\n  \"sortOrder\": 1\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payment-methods/{{paymentMethodId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "payment-methods",
-                "{{paymentMethodId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Toggle Payment Method Status",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"isActive\": true\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payment-methods/{{paymentMethodId}}/status",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "payment-methods",
-                "{{paymentMethodId}}",
-                "status"
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Payment Channels (Admin)",
-      "item": [
         {
           "name": "List Payment Channels",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const first = body?.data?.data?.[0];",
+                  "if (first?.id) { pm.collectionVariables.set('paymentChannelId', first.id); }"
+                ]
+              }
+            }
+          ],
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "GET",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payment-channels?page=1&perPage=25&sortField=sortOrder&sortDirection=asc",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "payment-channels"
-              ],
+              "raw": "{{baseUrl}}/api/v1/admin/payment-channels?page=1&perPage=15",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "payment-channels"],
               "query": [
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "perPage",
-                  "value": "25"
-                },
-                {
-                  "key": "search",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "paymentMethodId",
-                  "value": "{{paymentMethodId}}",
-                  "disabled": true
-                },
-                {
-                  "key": "isActive",
-                  "value": "1",
-                  "disabled": true
-                },
-                {
-                  "key": "sortField",
-                  "value": "sortOrder"
-                },
-                {
-                  "key": "sortDirection",
-                  "value": "asc"
-                }
+                { "key": "page", "value": "1" },
+                { "key": "perPage", "value": "15" },
+                { "key": "paymentGatewayId", "value": "{{gatewayId}}", "disabled": true },
+                { "key": "category", "value": "VA", "disabled": true },
+                { "key": "isActive", "value": "true", "disabled": true },
+                { "key": "search", "value": "", "disabled": true }
               ]
             }
           }
         },
         {
-          "name": "Update Payment Channel",
+          "name": "Update Payment Channel Status",
           "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
             "method": "PUT",
             "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"BCA Virtual Account\",\n  \"sortOrder\": 1\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payment-channels/{{paymentChannelId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "payment-channels",
-                "{{paymentChannelId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Toggle Payment Channel Status",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "body": {
               "mode": "raw",
@@ -977,195 +284,23 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/payment-channels/{{paymentChannelId}}/status",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "payment-channels",
-                "{{paymentChannelId}}",
-                "status"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "payment-channels", "{{paymentChannelId}}", "status"]
             }
           }
         }
       ]
     },
     {
-      "name": "Vendor Channels (Admin)",
-      "item": [
-        {
-          "name": "List Vendor Channels",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-channels?page=1&perPage=25&sortField=vendorChannelCode&sortDirection=asc",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-channels"
-              ],
-              "query": [
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "perPage",
-                  "value": "25"
-                },
-                {
-                  "key": "search",
-                  "value": "",
-                  "disabled": true
-                },
-                {
-                  "key": "vendorId",
-                  "value": "{{vendorId}}",
-                  "disabled": true
-                },
-                {
-                  "key": "paymentChannelId",
-                  "value": "{{paymentChannelId}}",
-                  "disabled": true
-                },
-                {
-                  "key": "isActive",
-                  "value": "1",
-                  "disabled": true
-                },
-                {
-                  "key": "sortField",
-                  "value": "vendorChannelCode"
-                },
-                {
-                  "key": "sortDirection",
-                  "value": "asc"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Update Vendor Channel",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"minAmount\": 10000,\n  \"maxAmount\": 50000000,\n  \"defaultExpiryMinutes\": 1440,\n  \"supportsCancel\": false\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-channels/{{vendorChannelId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-channels",
-                "{{vendorChannelId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Toggle Vendor Channel Status",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"isActive\": true\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-channels/{{vendorChannelId}}/status",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "admin",
-                "vendor-channels",
-                "{{vendorChannelId}}",
-                "status"
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Admin - Tenants",
+      "name": "Tenant Admin",
       "item": [
         {
           "name": "List Tenants",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/tenants?page=1&perPage=15",
@@ -1173,22 +308,41 @@
               "path": ["api", "v1", "admin", "tenants"],
               "query": [
                 { "key": "page", "value": "1" },
-                { "key": "perPage", "value": "15" }
+                { "key": "perPage", "value": "15" },
+                { "key": "environment", "value": "sandbox", "disabled": true },
+                { "key": "paymentGatewayId", "value": "{{gatewayId}}", "disabled": true },
+                { "key": "isActive", "value": "true", "disabled": true },
+                { "key": "search", "value": "", "disabled": true }
               ]
             }
           }
         },
         {
           "name": "Create Tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body?.data?.id) { pm.collectionVariables.set('tenantId', body.data.id); }",
+                  "if (body?.data?.apiKey) { pm.collectionVariables.set('tenantApiKey', body.data.apiKey); }",
+                  "if (body?.data?.secretKey) { pm.collectionVariables.set('tenantSecretKey', body.data.secretKey); }"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
               { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Merchant App\",\n  \"appId\": \"merchant-app\",\n  \"sandboxVendorAccountId\": null,\n  \"prodVendorAccountId\": null,\n  \"sandboxWebhookUrl\": \"https://sbx.example.com/webhook\",\n  \"prodWebhookUrl\": \"https://prod.example.com/webhook\",\n  \"sandboxDefaultRedirectUrl\": \"https://sbx.example.com/redirect\",\n  \"prodDefaultRedirectUrl\": \"https://prod.example.com/redirect\",\n  \"isActive\": true\n}"
+              "raw": "{\n  \"name\": \"SIG Connect\",\n  \"appId\": \"sig-connect\",\n  \"environment\": \"sandbox\",\n  \"paymentGatewayId\": \"{{gatewayId}}\",\n  \"webhookUrl\": \"https://connect.siglab.co.id/api/webhooks/sig-pay\",\n  \"redirectUrl\": \"https://connect.siglab.co.id/orders/result\",\n  \"isActive\": true\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/tenants",
@@ -1198,11 +352,12 @@
           }
         },
         {
-          "name": "Get Tenant Detail",
+          "name": "Show Tenant",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}",
@@ -1217,11 +372,12 @@
             "method": "PUT",
             "header": [
               { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Merchant App Updated\",\n  \"sandboxWebhookUrl\": \"https://sbx.example.com/webhook-v2\"\n}"
+              "raw": "{\n  \"name\": \"SIG Connect\",\n  \"environment\": \"sandbox\",\n  \"paymentGatewayId\": \"{{gatewayId}}\",\n  \"webhookUrl\": \"https://connect.siglab.co.id/api/webhooks/sig-pay\",\n  \"redirectUrl\": \"https://connect.siglab.co.id/orders/result\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}",
@@ -1236,11 +392,12 @@
             "method": "PUT",
             "header": [
               { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"isActive\": false\n}"
+              "raw": "{\n  \"isActive\": true\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}/status",
@@ -1251,16 +408,25 @@
         },
         {
           "name": "Rotate Tenant Keys",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body?.data?.apiKey) { pm.collectionVariables.set('tenantApiKey', body.data.apiKey); }",
+                  "if (body?.data?.secretKey) { pm.collectionVariables.set('tenantSecretKey', body.data.secretKey); }"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
               { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"environment\": \"sandbox\"\n}"
-            },
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/tenants/{{tenantId}}/rotate-keys",
               "host": ["{{baseUrl}}"],
@@ -1271,23 +437,55 @@
       ]
     },
     {
-      "name": "Payment",
+      "name": "S2S Payments",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const timestamp = Math.floor(Date.now() / 1000).toString();",
+              "const method = pm.request.method.toUpperCase();",
+              "const resolvedPath = '/' + pm.request.url.path.map(seg => pm.variables.replaceIn(seg)).join('/');",
+              "const rawBody = pm.request.body && pm.request.body.mode === 'raw' ? pm.variables.replaceIn(pm.request.body.raw || '') : '';",
+              "const bodyHash = CryptoJS.SHA256(rawBody).toString(CryptoJS.enc.Hex);",
+              "const payload = `${method}\\n${resolvedPath}\\n${timestamp}\\n${bodyHash}`;",
+              "const secret = pm.collectionVariables.get('tenantSecretKey') || '';",
+              "const signature = CryptoJS.HmacSHA256(payload, secret).toString(CryptoJS.enc.Hex);",
+              "pm.request.headers.upsert({ key: 'X-Api-Key', value: pm.collectionVariables.get('tenantApiKey') || '' });",
+              "pm.request.headers.upsert({ key: 'X-Timestamp', value: timestamp });",
+              "pm.request.headers.upsert({ key: 'X-Signature', value: signature });"
+            ]
+          }
+        }
+      ],
       "item": [
         {
-          "name": "S2S - Create Payment",
+          "name": "Create Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body?.data?.id) { pm.collectionVariables.set('paymentId', body.data.id); }",
+                  "if (body?.data?.referenceId) { pm.collectionVariables.set('referenceId', body.data.referenceId); }",
+                  "if (body?.data?.checkoutToken) { pm.collectionVariables.set('checkoutToken', body.data.checkoutToken); }"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
               { "key": "Accept", "value": "application/json" },
               { "key": "Content-Type", "value": "application/json" },
-              { "key": "X-Api-Key", "value": "{{tenantApiKey}}" },
-              { "key": "X-Timestamp", "value": "{{timestamp}}" },
-              { "key": "X-Signature", "value": "{{signature}}" },
-              { "key": "X-Idempotency-Key", "value": "{{idempotencyKey}}" }
+              { "key": "X-Idempotency-Key", "value": "idem-{{$guid}}" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"externalOrderId\": \"INV-2026-0001\",\n  \"amount\": 150000,\n  \"currency\": \"IDR\",\n  \"description\": \"Lab Test Payment\",\n  \"customer\": {\n    \"name\": \"Budi Santoso\",\n    \"email\": \"budi@example.com\",\n    \"phone\": \"+6281234567890\"\n  }\n}"
+              "raw": "{\n  \"externalOrderId\": \"INV-SIGC-2026-0001\",\n  \"amount\": 500000,\n  \"currency\": \"IDR\",\n  \"description\": \"Pembayaran Uji Lab #0001\",\n  \"redirectUrl\": \"https://connect.siglab.co.id/orders/INV-SIGC-2026-0001/result\",\n  \"customer\": {\n    \"name\": \"Budi Santoso\",\n    \"email\": \"budi@example.com\",\n    \"phone\": \"081298765432\"\n  },\n  \"metadata\": {\n    \"invoiceNo\": \"INV-SIGC-2026-0001\"\n  }\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/payments",
@@ -1297,14 +495,11 @@
           }
         },
         {
-          "name": "S2S - Show Payment",
+          "name": "Get Payment Status",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Accept", "value": "application/json" },
-              { "key": "X-Api-Key", "value": "{{tenantApiKey}}" },
-              { "key": "X-Timestamp", "value": "{{timestamp}}" },
-              { "key": "X-Signature", "value": "{{signature}}" }
+              { "key": "Accept", "value": "application/json" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/payments/{{referenceId}}",
@@ -1314,14 +509,11 @@
           }
         },
         {
-          "name": "S2S - Cancel Payment",
+          "name": "Cancel Payment",
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Accept", "value": "application/json" },
-              { "key": "X-Api-Key", "value": "{{tenantApiKey}}" },
-              { "key": "X-Timestamp", "value": "{{timestamp}}" },
-              { "key": "X-Signature", "value": "{{signature}}" }
+              { "key": "Accept", "value": "application/json" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/payments/{{referenceId}}/cancel",
@@ -1329,9 +521,14 @@
               "path": ["api", "v1", "payments", "{{referenceId}}", "cancel"]
             }
           }
-        },
+        }
+      ]
+    },
+    {
+      "name": "Hosted Checkout",
+      "item": [
         {
-          "name": "Hosted Checkout - Show",
+          "name": "Get Checkout Session",
           "request": {
             "method": "GET",
             "header": [
@@ -1345,7 +542,7 @@
           }
         },
         {
-          "name": "Hosted Checkout - Select Channel",
+          "name": "Create or Switch Payment Attempt",
           "request": {
             "method": "POST",
             "header": [
@@ -1354,87 +551,135 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"paymentChannel\": \"QRIS\"\n}"
+              "raw": "{\n  \"channelCode\": \"E2PAY_BCA_VA\"\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/select-channel",
+              "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/attempts",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "checkout", "{{checkoutToken}}", "select-channel"]
+              "path": ["api", "v1", "checkout", "{{checkoutToken}}", "attempts"]
             }
           }
-        },
+        }
+      ]
+    },
+    {
+      "name": "Inbound Gateway Webhook & Redirect",
+      "item": [
         {
-          "name": "Hosted Checkout - Simulate",
+          "name": "Inbound Gateway Webhook (S2S Notify)",
           "request": {
             "method": "POST",
             "header": [
               { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
             ],
             "body": {
-              "mode": "raw",
-              "raw": "{\n  \"status\": \"PAID\"\n}"
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "nbcb", "value": "1" },
+                { "key": "tranID", "value": "12345678" },
+                { "key": "orderid", "value": "{{referenceId}}-1" },
+                { "key": "status", "value": "00" },
+                { "key": "domain", "value": "your-merchant-id" },
+                { "key": "amount", "value": "500000.00" },
+                { "key": "currency", "value": "IDR" },
+                { "key": "appcode", "value": "" },
+                { "key": "paydate", "value": "2026-12-09 12:15:30" },
+                { "key": "channel", "value": "VA_BCA" },
+                { "key": "skey", "value": "computed-e2pay-skey" }
+              ]
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/checkout/{{checkoutToken}}/simulate",
+              "raw": "{{baseUrl}}/api/v1/gateways/{{gatewayCode}}/webhook",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "checkout", "{{checkoutToken}}", "simulate"]
+              "path": ["api", "v1", "gateways", "{{gatewayCode}}", "webhook"]
             }
           }
         },
         {
-          "name": "Inbound Vendor Callback",
+          "name": "Inbound Gateway Redirect (GET)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "text/html,application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/gateways/{{gatewayCode}}/redirect?orderid={{referenceId}}-1&status=00",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "gateways", "{{gatewayCode}}", "redirect"],
+              "query": [
+                { "key": "orderid", "value": "{{referenceId}}-1" },
+                { "key": "status", "value": "00" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Inbound Gateway Redirect (POST)",
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Accept", "value": "text/html,application/json" },
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
             ],
             "body": {
-              "mode": "raw",
-              "raw": "{}"
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "tranID", "value": "12345678" },
+                { "key": "orderid", "value": "{{referenceId}}-1" },
+                { "key": "status", "value": "00" },
+                { "key": "domain", "value": "your-merchant-id" },
+                { "key": "amount", "value": "500000.00" },
+                { "key": "currency", "value": "IDR" },
+                { "key": "appcode", "value": "" },
+                { "key": "paydate", "value": "2026-12-09 12:15:30" },
+                { "key": "skey", "value": "computed-e2pay-skey" }
+              ]
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/callbacks/vendors/{{vendorCode}}",
+              "raw": "{{baseUrl}}/api/v1/gateways/{{gatewayCode}}/redirect",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "callbacks", "vendors", "{{vendorCode}}"]
+              "path": ["api", "v1", "gateways", "{{gatewayCode}}", "redirect"]
             }
           }
-        },
+        }
+      ]
+    },
+    {
+      "name": "Admin Payments & Webhooks",
+      "item": [
         {
-          "name": "Inbound Vendor Return",
+          "name": "List Payments",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/callbacks/vendors/{{vendorCode}}/return",
+              "raw": "{{baseUrl}}/api/v1/admin/payments?page=1&perPage=15",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "callbacks", "vendors", "{{vendorCode}}", "return"]
+              "path": ["api", "v1", "admin", "payments"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "perPage", "value": "15" },
+                { "key": "tenantId", "value": "{{tenantId}}", "disabled": true },
+                { "key": "paymentGatewayId", "value": "{{gatewayId}}", "disabled": true },
+                { "key": "environment", "value": "sandbox", "disabled": true },
+                { "key": "status", "value": "PENDING", "disabled": true },
+                { "key": "anomalyFlag", "value": "LATE_PAYMENT", "disabled": true },
+                { "key": "search", "value": "", "disabled": true }
+              ]
             }
           }
         },
         {
-          "name": "Admin - List Payments",
+          "name": "Show Payment",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Accept", "value": "application/json" }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payments",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "admin", "payments"]
-            }
-          }
-        },
-        {
-          "name": "Admin - Show Payment",
-          "request": {
-            "method": "GET",
-            "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/payments/{{paymentId}}",
@@ -1444,88 +689,117 @@
           }
         },
         {
-          "name": "Admin - Demo Checkout",
+          "name": "Create Demo Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body?.data?.id) { pm.collectionVariables.set('paymentId', body.data.id); }",
+                  "if (body?.data?.referenceId) { pm.collectionVariables.set('referenceId', body.data.referenceId); }",
+                  "if (body?.data?.checkoutToken) { pm.collectionVariables.set('checkoutToken', body.data.checkoutToken); }"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
               { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"tenantId\": \"{{tenantId}}\",\n  \"amount\": 100000\n}"
+              "raw": "{\n  \"tenantId\": \"{{tenantId}}\",\n  \"amount\": 50000,\n  \"description\": \"Demo Sandbox Payment\",\n  \"customer\": {\n    \"name\": \"Demo Customer\",\n    \"email\": \"demo@siglab.co.id\",\n    \"phone\": \"081298765432\"\n  }\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payments/demo-checkout",
+              "raw": "{{baseUrl}}/api/v1/admin/payments/demo",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "admin", "payments", "demo-checkout"]
+              "path": ["api", "v1", "admin", "payments", "demo"]
             }
           }
         },
         {
-          "name": "Admin - Sync Payment Status",
+          "name": "Sync Payment Status",
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/payments/{{paymentId}}/sync-status",
+              "raw": "{{baseUrl}}/api/v1/admin/payments/{{paymentId}}/sync",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "admin", "payments", "{{paymentId}}", "sync-status"]
+              "path": ["api", "v1", "admin", "payments", "{{paymentId}}", "sync"]
             }
           }
         },
         {
-          "name": "Admin - List Vendor Callbacks",
+          "name": "List Gateway Webhooks",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/vendor-callbacks",
+              "raw": "{{baseUrl}}/api/v1/admin/gateway-webhooks?page=1&perPage=15",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "admin", "vendor-callbacks"]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Admin - Webhook Deliveries",
-      "item": [
-        {
-          "name": "Admin - List Webhook Deliveries",
-          "request": {
-            "method": "GET",
-            "header": [
-              { "key": "Accept", "value": "application/json" }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/admin/webhook-deliveries",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "admin", "webhook-deliveries"],
+              "path": ["api", "v1", "admin", "gateway-webhooks"],
               "query": [
-                { "key": "page", "value": "1", "disabled": true },
-                { "key": "perPage", "value": "15", "disabled": true },
-                { "key": "tenantId", "value": "", "disabled": true },
-                { "key": "paymentId", "value": "", "disabled": true },
-                { "key": "status", "value": "", "disabled": true },
-                { "key": "event", "value": "", "disabled": true },
-                { "key": "search", "value": "", "disabled": true },
-                { "key": "sortField", "value": "", "disabled": true },
-                { "key": "sortDirection", "value": "desc", "disabled": true }
+                { "key": "page", "value": "1" },
+                { "key": "perPage", "value": "15" },
+                { "key": "gatewayCode", "value": "e2pay", "disabled": true },
+                { "key": "processingStatus", "value": "PROCESSED", "disabled": true }
               ]
             }
           }
         },
         {
-          "name": "Admin - Retry Webhook Delivery",
+          "name": "List Webhook Deliveries",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const first = body?.data?.data?.[0];",
+                  "if (first?.id) { pm.collectionVariables.set('webhookDeliveryId', first.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/webhook-deliveries?page=1&perPage=15",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "webhook-deliveries"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "perPage", "value": "15" },
+                { "key": "tenantId", "value": "{{tenantId}}", "disabled": true },
+                { "key": "status", "value": "FAILED", "disabled": true },
+                { "key": "paymentId", "value": "{{paymentId}}", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retry Webhook Delivery",
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Accept", "value": "application/json" }
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/admin/webhook-deliveries/{{webhookDeliveryId}}/retry",

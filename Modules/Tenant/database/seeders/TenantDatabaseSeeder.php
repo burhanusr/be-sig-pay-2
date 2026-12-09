@@ -4,9 +4,9 @@ namespace Modules\Tenant\Database\Seeders;
 
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Str;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentGateway;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
-use Modules\Vendor\Models\VendorAccount;
 
 class TenantDatabaseSeeder extends Seeder
 {
@@ -15,24 +15,28 @@ class TenantDatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        if (! app()->environment(['local', 'testing', 'staging'])) {
+        if (!app()->environment(['local', 'testing', 'staging'])) {
             return;
         }
 
-        $simulatorAccount = VendorAccount::query()
-            ->where('name', 'SIG Pay Simulator Default')
-            ->where('environment', VendorEnvironment::SANDBOX->value)
+        $e2payGateway = PaymentGateway::query()
+            ->where('code', 'e2pay')
             ->first();
 
+        if (!$e2payGateway) {
+            return;
+        }
+
         Tenant::query()->firstOrCreate(
-            ['app_id' => 'sig-demo'],
             [
-                'name' => 'SIG Demo Tenant',
-                'sandbox_api_key' => 'pk_sbx_'.Str::random(32),
-                'sandbox_secret_key' => 'sk_sbx_'.Str::random(48),
-                'prod_api_key' => 'pk_live_'.Str::random(32),
-                'prod_secret_key' => 'sk_live_'.Str::random(48),
-                'sandbox_vendor_account_id' => $simulatorAccount?->id,
+                'app_id' => 'sig-connect',
+            ],
+            [
+                'name' => 'SIG Connect',
+                'environment' => Environment::SANDBOX,
+                'payment_gateway_id' => $e2payGateway->id,
+                'api_key' => 'sig_'.Str::random(32),
+                'secret_key' => 'sk_'.Str::random(48),
                 'is_active' => true,
             ],
         );

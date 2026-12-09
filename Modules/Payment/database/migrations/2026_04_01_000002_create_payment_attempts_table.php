@@ -12,20 +12,20 @@ return new class extends Migration
         Schema::create('payment_attempts', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('payment_id')->constrained('payments')->restrictOnDelete();
-            $table->foreignUuid('vendor_account_id')->constrained('vendor_accounts')->restrictOnDelete();
-            $table->foreignUuid('vendor_channel_id')->constrained('vendor_channels')->restrictOnDelete();
-            $table->string('vendor_order_id', 32)->unique();
-            $table->string('vendor_reference_id', 128)->nullable()->index();
-            $table->string('payment_channel_code', 64);
+            $table->foreignUuid('payment_gateway_id')->constrained('payment_gateways')->restrictOnDelete();
+            $table->foreignUuid('payment_channel_id')->constrained('payment_channels')->restrictOnDelete();
+            $table->string('gateway_order_id', 32)->unique();
+            $table->string('gateway_reference_id', 128)->nullable()->index();
+            $table->string('channel_code', 64);
             $table->unsignedBigInteger('amount');
+            $table->string('currency', 3)->default('IDR');
             $table->string('status', 30)->default(PaymentAttemptStatus::PENDING->value);
-            $table->string('instruction_type', 40)->nullable();
-            $table->json('instruction_payload')->nullable();
-            $table->json('vendor_raw_response')->nullable();
-            $table->string('failure_code', 64)->nullable();
-            $table->string('failure_message', 500)->nullable();
-            $table->timestamp('expires_at')->nullable();
-            $table->timestamp('completed_at')->nullable();
+            $table->string('instruction_type', 40);
+            $table->json('instruction_payload');
+            $table->json('raw_gateway_response')->nullable();
+            $table->timestamp('expires_at');
+            $table->timestamp('paid_at')->nullable();
+            $table->timestamp('cancelled_at')->nullable();
             $table->timestamps();
 
             $table->index(['payment_id', 'status'], 'payment_attempts_payment_status_index');

@@ -5,11 +5,11 @@ namespace Modules\Payment\Services;
 use App\Exceptions\BusinessException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Str;
+use Modules\Gateway\Enums\Environment;
 use Modules\Payment\Enums\PaymentStatus;
+use Modules\Payment\Models\GatewayWebhook;
 use Modules\Payment\Models\Payment;
-use Modules\Payment\Models\VendorCallback;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
 
 class AdminPaymentService
 {
@@ -34,7 +34,7 @@ class AdminPaymentService
         $sortColumn = $sortMap[$dto['sortField'] ?? 'createdAt'] ?? 'created_at';
         $sortDirection = strtolower((string) ($dto['sortDirection'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $query = Payment::query()->with(['tenant']);
+        $query = Payment::query()->with(['tenant', 'paymentGateway']);
 
         if (!empty($dto['search'])) {
             $search = (string) $dto['search'];
@@ -73,8 +73,10 @@ class AdminPaymentService
         return Payment::query()
             ->with([
                 'tenant',
+                'paymentGateway',
                 'attempts' => fn ($query) => $query->orderBy('created_at', 'desc'),
-                'attempts.vendorAccount.vendor',
+                'attempts.paymentGateway',
+                'attempts.paymentChannel',
                 'webhookDeliveries' => fn ($query) => $query->orderBy('created_at', 'desc'),
             ])
             ->findOrFail($id);
@@ -85,39 +87,42 @@ class AdminPaymentService
      */
     public function createDemo(array $dto): Payment
     {
-        $tenant = Tenant::query()
-            ->where('id', $dto['tenantId'])
-            ->where('is_active', true)
-            ->firstOrFail();
+        $tenant = Tenant::query()->findOrFail($dto['tenantId']);
+
+        if (!$tenant->is_active) {
+            throw new BusinessException('Tenant account is inactive.', 422, 'TENANT_INACTIVE');
+        }
+
+        if ($tenant->environment !== Environment::SANDBOX) {
+            throw new BusinessException('Demo payment is only allowed for sandbox tenants.', 422, 'DEMO_PAYMENT_REQUIRES_SANDBOX_TENANT');
+        }
 
         $customer = $dto['customer'] ?? [];
 
         $result = $this->paymentService->create(
             $tenant,
-            VendorEnvironment::SANDBOX,
             (string) Str::uuid(),
             [
                 'externalOrderId' => $dto['externalOrderId'] ?? 'DEMO-'.strtoupper(Str::random(10)),
                 'amount' => (int) $dto['amount'],
                 'currency' => 'IDR',
-                'paymentChannel' => $dto['paymentChannel'] ?? null,
                 'customer' => [
                     'name' => $customer['name'] ?? 'Demo Customer',
                     'email' => $customer['email'] ?? 'demo@sigpay.id',
-                    'phone' => $customer['phone'] ?? '08123456789',
+                    'phone' => $customer['phone'] ?? '081298765432',
                 ],
-                'description' => 'Admin Sandbox Demo Payment',
+                'description' => $dto['description'] ?? 'Admin Sandbox Demo Payment',
                 'redirectUrl' => $dto['redirectUrl'] ?? null,
             ],
         );
 
-        return $result['payment']->load('tenant');
+        return $result['payment']->load(['tenant', 'paymentGateway']);
     }
 
     public function sync(string $id): Payment
     {
         $payment = Payment::query()
-            ->with(['latestAttempt.vendorAccount.vendor', 'latestAttempt.payment'])
+            ->with(['latestAttempt.paymentGateway', 'latestAttempt.payment'])
             ->findOrFail($id);
 
         if ($payment->status === PaymentStatus::PAID) {
@@ -146,19 +151,19 @@ class AdminPaymentService
     /**
      * @param  array<string, mixed>  $dto
      */
-    public function paginateVendorCallbacks(array $dto): LengthAwarePaginator
+    public function paginateGatewayWebhooks(array $dto): LengthAwarePaginator
     {
         $sortDirection = strtolower((string) ($dto['sortDirection'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $query = VendorCallback::query();
+        $query = GatewayWebhook::query();
 
         if (!empty($dto['search'])) {
             $search = (string) $dto['search'];
-            $query->where('vendor_order_id', 'like', "%{$search}%");
+            $query->where('gateway_order_id', 'like', "%{$search}%");
         }
 
-        if (!empty($dto['vendorCode'])) {
-            $query->where('vendor_code', $dto['vendorCode']);
+        if (!empty($dto['gatewayCode'])) {
+            $query->where('gateway_code', strtolower((string) $dto['gatewayCode']));
         }
 
         if (!empty($dto['processingStatus'])) {

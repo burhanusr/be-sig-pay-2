@@ -26,6 +26,8 @@ class TenantController extends Controller
             'page' => $request->validated('page', 1),
             'perPage' => $request->validated('perPage', 15),
             'search' => $request->validated('search'),
+            'environment' => $request->validated('environment'),
+            'paymentGatewayId' => $request->validated('paymentGatewayId'),
             'sortField' => $request->validated('sortField', 'name'),
             'sortDirection' => $request->validated('sortDirection', 'asc'),
             'isActive' => $request->has('isActive') ? $request->boolean('isActive') : null,
@@ -54,12 +56,10 @@ class TenantController extends Controller
         $dto = [
             'name' => $request->validated('name'),
             'appId' => $request->validated('appId'),
-            'sandboxVendorAccountId' => $request->validated('sandboxVendorAccountId'),
-            'prodVendorAccountId' => $request->validated('prodVendorAccountId'),
-            'sandboxWebhookUrl' => $request->validated('sandboxWebhookUrl'),
-            'prodWebhookUrl' => $request->validated('prodWebhookUrl'),
-            'sandboxDefaultRedirectUrl' => $request->validated('sandboxDefaultRedirectUrl'),
-            'prodDefaultRedirectUrl' => $request->validated('prodDefaultRedirectUrl'),
+            'environment' => $request->validated('environment'),
+            'paymentGatewayId' => $request->validated('paymentGatewayId'),
+            'webhookUrl' => $request->validated('webhookUrl'),
+            'redirectUrl' => $request->validated('redirectUrl'),
             'isActive' => $request->has('isActive') ? $request->boolean('isActive') : true,
         ];
 
@@ -77,12 +77,10 @@ class TenantController extends Controller
         $validated = $request->validated();
         $allowedKeys = [
             'name',
-            'sandboxVendorAccountId',
-            'prodVendorAccountId',
-            'sandboxWebhookUrl',
-            'prodWebhookUrl',
-            'sandboxDefaultRedirectUrl',
-            'prodDefaultRedirectUrl',
+            'environment',
+            'paymentGatewayId',
+            'webhookUrl',
+            'redirectUrl',
         ];
         $dto = array_intersect_key($validated, array_flip($allowedKeys));
 
@@ -106,7 +104,7 @@ class TenantController extends Controller
 
     public function rotateKeys(RotateTenantKeysRequest $request, string $id): JsonResponse
     {
-        $rotatedKeys = $this->tenantService->rotateKeys($id, $request->validated('environment'));
+        $rotatedKeys = $this->tenantService->rotateKeys($id);
 
         return response()->success(
             new TenantKeyRotatedResource($rotatedKeys),

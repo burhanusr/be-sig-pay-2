@@ -21,6 +21,7 @@ class AdminPaymentResource extends JsonResource
         return [
             'id' => $this->id,
             'tenantId' => $this->tenant_id,
+            'paymentGatewayId' => $this->payment_gateway_id,
             'environment' => $this->environment->value,
             'referenceId' => $this->reference_id,
             'externalOrderId' => $this->external_order_id,
@@ -29,8 +30,7 @@ class AdminPaymentResource extends JsonResource
             'amount' => $this->amount,
             'currency' => $this->currency,
             'status' => $this->status->value,
-            'anomalyFlag' => $this->anomaly_flag->value,
-            'paymentChannel' => $this->payment_channel_code,
+            'anomalyFlag' => $this->anomaly_flag?->value,
             'customerName' => $this->customer_name,
             'customerEmail' => $this->customer_email,
             'customerPhone' => $this->customer_phone,
@@ -54,23 +54,37 @@ class AdminPaymentResource extends JsonResource
                     'isActive' => (bool) $this->tenant->is_active,
                 ];
             }),
+            'paymentGateway' => $this->whenLoaded('paymentGateway', function (): ?array {
+                if ($this->paymentGateway === null) {
+                    return null;
+                }
+
+                return [
+                    'id' => $this->paymentGateway->id,
+                    'code' => $this->paymentGateway->code,
+                    'name' => $this->paymentGateway->name,
+                    'driver' => $this->paymentGateway->driver->value,
+                ];
+            }),
             'attempts' => $this->whenLoaded('attempts', function () use ($request): array {
                 return $this->attempts->map(function ($attempt) use ($request): array {
                     $data = (new PaymentAttemptResource($attempt))->resolve($request);
                     $data['id'] = $attempt->id;
                     $data['createdAt'] = $attempt->created_at?->toIso8601String();
-                    $data['vendorAccount'] = $attempt->relationLoaded('vendorAccount') && $attempt->vendorAccount !== null
+                    $data['paymentGateway'] = $attempt->relationLoaded('paymentGateway') && $attempt->paymentGateway !== null
                         ? [
-                            'id' => $attempt->vendorAccount->id,
-                            'name' => $attempt->vendorAccount->name,
-                            'environment' => $attempt->vendorAccount->environment->value,
-                            'vendor' => $attempt->vendorAccount->relationLoaded('vendor') && $attempt->vendorAccount->vendor !== null
-                                ? [
-                                    'id' => $attempt->vendorAccount->vendor->id,
-                                    'code' => $attempt->vendorAccount->vendor->code->value,
-                                    'name' => $attempt->vendorAccount->vendor->name,
-                                ]
-                                : null,
+                            'id' => $attempt->paymentGateway->id,
+                            'code' => $attempt->paymentGateway->code,
+                            'name' => $attempt->paymentGateway->name,
+                            'driver' => $attempt->paymentGateway->driver->value,
+                        ]
+                        : null;
+                    $data['paymentChannel'] = $attempt->relationLoaded('paymentChannel') && $attempt->paymentChannel !== null
+                        ? [
+                            'id' => $attempt->paymentChannel->id,
+                            'code' => $attempt->paymentChannel->code,
+                            'name' => $attempt->paymentChannel->name,
+                            'category' => $attempt->paymentChannel->category->value,
                         ]
                         : null;
 

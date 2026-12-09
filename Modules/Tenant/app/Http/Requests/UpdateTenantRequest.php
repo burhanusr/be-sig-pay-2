@@ -18,12 +18,10 @@ class UpdateTenantRequest extends FormRequest
     {
         return [
             'name' => ['sometimes', 'required', 'string', 'max:150'],
-            'sandboxVendorAccountId' => ['sometimes', 'nullable', 'uuid'],
-            'prodVendorAccountId' => ['sometimes', 'nullable', 'uuid'],
-            'sandboxWebhookUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
-            'prodWebhookUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
-            'sandboxDefaultRedirectUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
-            'prodDefaultRedirectUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
+            'environment' => ['sometimes', 'required', 'string', 'in:sandbox,production'],
+            'paymentGatewayId' => ['sometimes', 'required', 'uuid'],
+            'webhookUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
+            'redirectUrl' => ['sometimes', 'nullable', 'url:http,https', 'max:2048'],
         ];
     }
 }

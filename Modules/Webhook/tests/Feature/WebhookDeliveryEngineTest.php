@@ -6,54 +6,103 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Modules\Gateway\Database\Seeders\GatewayDatabaseSeeder;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentChannel;
+use Modules\Gateway\Models\PaymentGateway;
+use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\Payment;
+use Modules\Payment\Models\PaymentAttempt;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
 use Modules\Webhook\Enums\WebhookDeliveryStatus;
 use Modules\Webhook\Enums\WebhookEvent;
 use Modules\Webhook\Jobs\DeliverTenantWebhookJob;
 use Modules\Webhook\Models\WebhookDelivery;
+use Modules\Webhook\Services\WebhookDeliveryService;
 use Tests\TestCase;
 
 class WebhookDeliveryEngineTest extends TestCase
 {
     use RefreshDatabase;
 
+    private PaymentGateway $gateway;
+
+    private PaymentChannel $vaChannel;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(GatewayDatabaseSeeder::class);
+
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->vaChannel = PaymentChannel::query()
+            ->where('payment_gateway_id', $this->gateway->id)
+            ->where('code', 'E2PAY_BCA_VA')
+            ->firstOrFail();
+    }
+
     private function createTenant(array $overrides = []): Tenant
     {
+        $suffix = Str::lower(Str::random(6));
+
         return Tenant::create(array_merge([
             'name' => 'Test Tenant',
-            'code' => 'TENANT-TEST',
-            'app_id' => 'app-test-01',
-            'sandbox_api_key' => 'sandbox-api-key-123456',
-            'prod_api_key' => 'prod-api-key-789012',
-            'sandbox_secret_key' => 'sandbox-secret-key-123456',
-            'prod_secret_key' => 'prod-secret-key-789012',
-            'sandbox_webhook_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
-            'prod_webhook_url' => 'https://prod.tenant.test/webhooks/sigpay',
+            'app_id' => 'app-test-'.$suffix,
+            'environment' => Environment::SANDBOX,
+            'payment_gateway_id' => $this->gateway->id,
+            'api_key' => 'sig_test_'.$suffix,
+            'secret_key' => 'sandbox-secret-key-123456',
+            'webhook_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
+            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
             'is_active' => true,
         ], $overrides));
     }
 
     private function createPayment(Tenant $tenant, array $overrides = []): Payment
     {
+        $idempotencyKey = $overrides['idempotency_key'] ?? 'idem-key-'.Str::random(8);
+
         return Payment::create(array_merge([
             'tenant_id' => $tenant->id,
-            'environment' => VendorEnvironment::SANDBOX,
+            'payment_gateway_id' => $this->gateway->id,
+            'environment' => $tenant->environment,
             'reference_id' => 'PAY-20261208-0001',
             'external_order_id' => 'ORD-1001',
-            'idempotency_key' => 'idem-key-0001',
-            'checkout_token' => 'chk-token-0001',
+            'idempotency_key' => $idempotencyKey,
+            'idempotency_hash' => hash('sha256', $idempotencyKey),
+            'checkout_token' => 'chk-token-'.Str::random(16),
             'amount' => 150000,
             'currency' => 'IDR',
             'status' => PaymentStatus::PAID,
-            'payment_channel_code' => 'qris',
             'customer_name' => 'John Doe',
             'customer_email' => 'john@example.com',
+            'customer_phone' => '081299887766',
+            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
             'paid_at' => now(),
             'expires_at' => now()->addDay(),
+        ], $overrides));
+    }
+
+    private function createAttempt(Payment $payment, array $overrides = []): PaymentAttempt
+    {
+        return PaymentAttempt::create(array_merge([
+            'payment_id' => $payment->id,
+            'payment_gateway_id' => $this->gateway->id,
+            'payment_channel_id' => $this->vaChannel->id,
+            'gateway_order_id' => 'ATT-'.Str::upper(Str::random(12)),
+            'gateway_reference_id' => '900001',
+            'channel_code' => $this->vaChannel->code,
+            'amount' => $payment->amount,
+            'currency' => $payment->currency,
+            'status' => PaymentAttemptStatus::PAID,
+            'instruction_type' => 'VA_NUMBER',
+            'instruction_payload' => ['vaNumber' => '3901081299887766'],
+            'paid_at' => now(),
+            'expires_at' => now()->addHour(),
         ], $overrides));
     }
 
@@ -63,6 +112,7 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $tenant = $this->createTenant();
         $payment = $this->createPayment($tenant);
+        $this->createAttempt($payment);
 
         event(new PaymentStatusChanged($payment, PaymentStatus::PENDING, PaymentStatus::PAID));
 
@@ -81,22 +131,25 @@ class WebhookDeliveryEngineTest extends TestCase
             'referenceId' => 'PAY-20261208-0001',
             'externalOrderId' => 'ORD-1001',
             'environment' => 'sandbox',
+            'gatewayCode' => 'e2pay',
             'amount' => 150000,
             'currency' => 'IDR',
             'status' => 'PAID',
-            'paymentChannel' => 'qris',
+            'channelCode' => 'E2PAY_BCA_VA',
         ], array_intersect_key($delivery->payload, array_flip([
             'event',
             'referenceId',
             'externalOrderId',
             'environment',
+            'gatewayCode',
             'amount',
             'currency',
             'status',
-            'paymentChannel',
+            'channelCode',
         ])));
         $this->assertArrayHasKey('paidAt', $delivery->payload);
         $this->assertArrayHasKey('timestamp', $delivery->payload);
+        $this->assertArrayNotHasKey('paymentChannel', $delivery->payload);
 
         Queue::assertPushed(DeliverTenantWebhookJob::class, function (DeliverTenantWebhookJob $job) use ($delivery) {
             return $job->deliveryId === $delivery->id && $job->isManualRetry === false;
@@ -120,8 +173,8 @@ class WebhookDeliveryEngineTest extends TestCase
     {
         Queue::fake();
 
-        $tenant = $this->createTenant(['sandbox_webhook_url' => null]);
-        $payment = $this->createPayment($tenant, ['environment' => VendorEnvironment::SANDBOX]);
+        $tenant = $this->createTenant(['webhook_url' => null]);
+        $payment = $this->createPayment($tenant, ['environment' => Environment::SANDBOX]);
 
         event(new PaymentStatusChanged($payment, PaymentStatus::PENDING, PaymentStatus::PAID));
 
@@ -129,14 +182,13 @@ class WebhookDeliveryEngineTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_payment_channel_is_null_when_no_channel_selected_before_expiry(): void
+    public function test_channel_code_is_null_when_no_channel_selected_before_expiry(): void
     {
         Queue::fake();
 
         $tenant = $this->createTenant();
         $payment = $this->createPayment($tenant, [
             'status' => PaymentStatus::EXPIRED,
-            'payment_channel_code' => null,
             'paid_at' => null,
         ]);
 
@@ -146,7 +198,8 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $this->assertNotNull($delivery);
         $this->assertSame(WebhookEvent::PAYMENT_EXPIRED, $delivery->event);
-        $this->assertNull($delivery->payload['paymentChannel']);
+        $this->assertSame('e2pay', $delivery->payload['gatewayCode']);
+        $this->assertNull($delivery->payload['channelCode']);
         $this->assertNull($delivery->payload['paidAt']);
     }
 
@@ -157,20 +210,29 @@ class WebhookDeliveryEngineTest extends TestCase
             'https://prod.tenant.test/*' => Http::response('OK', 202),
         ]);
 
-        $tenant = $this->createTenant();
+        $sandboxTenant = $this->createTenant();
+        $prodTenant = $this->createTenant([
+            'environment' => Environment::PRODUCTION,
+            'api_key' => 'sig_prod_789012',
+            'secret_key' => 'prod-secret-key-789012',
+            'webhook_url' => 'https://prod.tenant.test/webhooks/sigpay',
+        ]);
 
-        $sandboxPayment = $this->createPayment($tenant, [
-            'environment' => VendorEnvironment::SANDBOX,
+        $sandboxPayment = $this->createPayment($sandboxTenant, [
+            'environment' => Environment::SANDBOX,
             'reference_id' => 'PAY-SANDBOX-01',
             'idempotency_key' => 'idem-sbx-01',
             'checkout_token' => 'chk-sbx-01',
         ]);
-        $prodPayment = $this->createPayment($tenant, [
-            'environment' => VendorEnvironment::PRODUCTION,
+        $this->createAttempt($sandboxPayment);
+
+        $prodPayment = $this->createPayment($prodTenant, [
+            'environment' => Environment::PRODUCTION,
             'reference_id' => 'PAY-PROD-01',
             'idempotency_key' => 'idem-prod-01',
             'checkout_token' => 'chk-prod-01',
         ]);
+        $this->createAttempt($prodPayment);
 
         event(new PaymentStatusChanged($sandboxPayment, PaymentStatus::PENDING, PaymentStatus::PAID));
         event(new PaymentStatusChanged($prodPayment, PaymentStatus::PENDING, PaymentStatus::PAID));
@@ -233,7 +295,7 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $delivery = WebhookDelivery::query()->firstOrFail();
 
-        (new DeliverTenantWebhookJob($delivery->id, false))->handle(app(\Modules\Webhook\Services\WebhookDeliveryService::class));
+        (new DeliverTenantWebhookJob($delivery->id, false))->handle(app(WebhookDeliveryService::class));
 
         $delivery->refresh();
 
@@ -251,14 +313,14 @@ class WebhookDeliveryEngineTest extends TestCase
 
         config(['sigpay.webhook.block_private_ips' => true]);
 
-        $tenant = $this->createTenant(['sandbox_webhook_url' => 'http://127.0.0.1/webhooks/sigpay']);
+        $tenant = $this->createTenant(['webhook_url' => 'http://127.0.0.1/webhooks/sigpay']);
         $payment = $this->createPayment($tenant);
 
         event(new PaymentStatusChanged($payment, PaymentStatus::PENDING, PaymentStatus::PAID));
 
         $delivery = WebhookDelivery::query()->firstOrFail();
 
-        (new DeliverTenantWebhookJob($delivery->id, false))->handle(app(\Modules\Webhook\Services\WebhookDeliveryService::class));
+        (new DeliverTenantWebhookJob($delivery->id, false))->handle(app(WebhookDeliveryService::class));
 
         $delivery->refresh();
 
@@ -282,7 +344,7 @@ class WebhookDeliveryEngineTest extends TestCase
         event(new PaymentStatusChanged($payment, PaymentStatus::PENDING, PaymentStatus::PAID));
 
         $delivery = WebhookDelivery::query()->firstOrFail();
-        $service = app(\Modules\Webhook\Services\WebhookDeliveryService::class);
+        $service = app(WebhookDeliveryService::class);
 
         for ($attempt = 1; $attempt <= 4; $attempt++) {
             (new DeliverTenantWebhookJob($delivery->id, false))->handle($service);

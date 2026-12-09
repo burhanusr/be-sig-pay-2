@@ -39,7 +39,7 @@ class WebhookDeliveryResource extends JsonResource
                 return [
                     'id' => $this->tenant->id,
                     'name' => $this->tenant->name,
-                    'code' => $this->tenant->code,
+                    'appId' => $this->tenant->app_id,
                 ];
             }),
             'payment' => $this->whenLoaded('payment', function (): ?array {

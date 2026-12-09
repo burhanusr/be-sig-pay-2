@@ -1,7 +1,7 @@
 {
     "Auth": true,
+    "Gateway": true,
     "Tenant": true,
-    "Vendor": true,
     "Payment": true,
     "Webhook": true
 }

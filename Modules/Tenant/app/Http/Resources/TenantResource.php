@@ -4,7 +4,7 @@ namespace Modules\Tenant\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Modules\Vendor\Http\Resources\VendorAccountResource;
+use Modules\Gateway\Http\Resources\PaymentGatewayResource;
 
 class TenantResource extends JsonResource
 {
@@ -17,22 +17,15 @@ class TenantResource extends JsonResource
             'id' => $this->id,
             'name' => $this->name,
             'appId' => $this->app_id,
-            'sandboxApiKey' => $this->sandbox_api_key,
-            'prodApiKey' => $this->prod_api_key,
-            'sandboxVendorAccountId' => $this->sandbox_vendor_account_id,
-            'prodVendorAccountId' => $this->prod_vendor_account_id,
-            'sandboxVendorAccount' => $this->whenLoaded(
-                'sandboxVendorAccount',
-                fn () => $this->sandboxVendorAccount ? new VendorAccountResource($this->sandboxVendorAccount) : null
+            'environment' => $this->environment->value,
+            'apiKey' => $this->api_key,
+            'paymentGatewayId' => $this->payment_gateway_id,
+            'paymentGateway' => $this->whenLoaded(
+                'paymentGateway',
+                fn () => $this->paymentGateway ? new PaymentGatewayResource($this->paymentGateway) : null
             ),
-            'prodVendorAccount' => $this->whenLoaded(
-                'prodVendorAccount',
-                fn () => $this->prodVendorAccount ? new VendorAccountResource($this->prodVendorAccount) : null
-            ),
-            'sandboxWebhookUrl' => $this->sandbox_webhook_url,
-            'prodWebhookUrl' => $this->prod_webhook_url,
-            'sandboxDefaultRedirectUrl' => $this->sandbox_default_redirect_url,
-            'prodDefaultRedirectUrl' => $this->prod_default_redirect_url,
+            'webhookUrl' => $this->webhook_url,
+            'redirectUrl' => $this->redirect_url,
             'isActive' => (bool) $this->is_active,
             'createdAt' => $this->created_at?->toIso8601String(),
             'updatedAt' => $this->updated_at?->toIso8601String(),

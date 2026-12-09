@@ -22,12 +22,12 @@ class PaymentResource extends JsonResource
         return [
             'referenceId' => $this->reference_id,
             'externalOrderId' => $this->external_order_id,
+            'environment' => $this->environment->value,
             'checkoutToken' => $this->checkout_token,
             'checkoutUrl' => "{$checkoutBaseUrl}/{$this->checkout_token}",
             'amount' => $this->amount,
             'currency' => $this->currency,
             'status' => $this->status->value,
-            'paymentChannel' => $this->payment_channel_code,
             'description' => $this->description,
             'redirectUrl' => $this->redirect_url,
             'metadata' => $this->metadata,

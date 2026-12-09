@@ -5,7 +5,8 @@ namespace Modules\Tenant\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Modules\Vendor\Models\VendorAccount;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentGateway;
 
 class Tenant extends Model
 {
@@ -14,22 +15,17 @@ class Tenant extends Model
     protected $fillable = [
         'name',
         'app_id',
-        'sandbox_api_key',
-        'sandbox_secret_key',
-        'prod_api_key',
-        'prod_secret_key',
-        'sandbox_vendor_account_id',
-        'prod_vendor_account_id',
-        'sandbox_webhook_url',
-        'prod_webhook_url',
-        'sandbox_default_redirect_url',
-        'prod_default_redirect_url',
+        'environment',
+        'payment_gateway_id',
+        'api_key',
+        'secret_key',
+        'webhook_url',
+        'redirect_url',
         'is_active',
     ];
 
     protected $hidden = [
-        'sandbox_secret_key',
-        'prod_secret_key',
+        'secret_key',
     ];
 
     /**
@@ -38,19 +34,14 @@ class Tenant extends Model
     protected function casts(): array
     {
         return [
-            'sandbox_secret_key' => 'encrypted',
-            'prod_secret_key' => 'encrypted',
+            'environment' => Environment::class,
+            'secret_key' => 'encrypted',
             'is_active' => 'boolean',
         ];
     }
 
-    public function sandboxVendorAccount(): BelongsTo
+    public function paymentGateway(): BelongsTo
     {
-        return $this->belongsTo(VendorAccount::class, 'sandbox_vendor_account_id');
-    }
-
-    public function prodVendorAccount(): BelongsTo
-    {
-        return $this->belongsTo(VendorAccount::class, 'prod_vendor_account_id');
+        return $this->belongsTo(PaymentGateway::class, 'payment_gateway_id');
     }
 }

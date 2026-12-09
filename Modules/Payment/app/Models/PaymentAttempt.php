@@ -5,9 +5,10 @@ namespace Modules\Payment\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Modules\Gateway\Models\PaymentChannel;
+use Modules\Gateway\Models\PaymentGateway;
 use Modules\Payment\Enums\PaymentAttemptStatus;
-use Modules\Vendor\Models\VendorAccount;
-use Modules\Vendor\Models\VendorChannel;
 
 class PaymentAttempt extends Model
 {
@@ -15,20 +16,20 @@ class PaymentAttempt extends Model
 
     protected $fillable = [
         'payment_id',
-        'vendor_account_id',
-        'vendor_channel_id',
-        'vendor_order_id',
-        'vendor_reference_id',
-        'payment_channel_code',
+        'payment_gateway_id',
+        'payment_channel_id',
+        'gateway_order_id',
+        'gateway_reference_id',
+        'channel_code',
         'amount',
+        'currency',
         'status',
         'instruction_type',
         'instruction_payload',
-        'vendor_raw_response',
-        'failure_code',
-        'failure_message',
+        'raw_gateway_response',
         'expires_at',
-        'completed_at',
+        'paid_at',
+        'cancelled_at',
     ];
 
     protected function casts(): array
@@ -37,9 +38,10 @@ class PaymentAttempt extends Model
             'amount' => 'integer',
             'status' => PaymentAttemptStatus::class,
             'instruction_payload' => 'array',
-            'vendor_raw_response' => 'array',
+            'raw_gateway_response' => 'array',
             'expires_at' => 'datetime',
-            'completed_at' => 'datetime',
+            'paid_at' => 'datetime',
+            'cancelled_at' => 'datetime',
         ];
     }
 
@@ -48,13 +50,18 @@ class PaymentAttempt extends Model
         return $this->belongsTo(Payment::class);
     }
 
-    public function vendorAccount(): BelongsTo
+    public function paymentGateway(): BelongsTo
     {
-        return $this->belongsTo(VendorAccount::class);
+        return $this->belongsTo(PaymentGateway::class, 'payment_gateway_id');
     }
 
-    public function vendorChannel(): BelongsTo
+    public function paymentChannel(): BelongsTo
     {
-        return $this->belongsTo(VendorChannel::class);
+        return $this->belongsTo(PaymentChannel::class, 'payment_channel_id');
+    }
+
+    public function gatewayWebhooks(): HasMany
+    {
+        return $this->hasMany(GatewayWebhook::class);
     }
 }

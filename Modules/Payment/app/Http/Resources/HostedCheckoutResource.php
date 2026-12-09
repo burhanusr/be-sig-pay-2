@@ -4,8 +4,8 @@ namespace Modules\Payment\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Modules\Gateway\Enums\Environment;
 use Modules\Payment\Models\Payment;
-use Modules\Vendor\Enums\VendorEnvironment;
 
 class HostedCheckoutResource extends JsonResource
 {
@@ -32,13 +32,14 @@ class HostedCheckoutResource extends JsonResource
             'tenantName' => $payment->tenant?->name,
             'referenceId' => $payment->reference_id,
             'externalOrderId' => $payment->external_order_id,
+            'environment' => $payment->environment->value,
             'amount' => $payment->amount,
             'currency' => $payment->currency,
             'description' => $payment->description,
             'status' => $payment->status->value,
-            'expiresAt' => $payment->expires_at?->toIso8601String(),
+            'expiresAt' => $payment->expires_at->toIso8601String(),
             'redirectUrl' => $payment->redirect_url,
-            'isSandbox' => $payment->environment === VendorEnvironment::SANDBOX,
+            'isSandbox' => $payment->environment === Environment::SANDBOX,
             'activeAttempt' => $activeAttempt !== null ? (new PaymentAttemptResource($activeAttempt))->resolve($request) : null,
             'availablePaymentChannels' => $this->resource['availablePaymentChannels'],
         ];

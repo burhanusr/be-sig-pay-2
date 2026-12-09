@@ -13,7 +13,7 @@ class ModularMonolithSmokeTest extends TestCase
 
     public function test_all_five_modules_are_enabled(): void
     {
-        foreach (['Auth', 'Tenant', 'Vendor', 'Payment', 'Webhook'] as $moduleName) {
+        foreach (['Auth', 'Gateway', 'Tenant', 'Payment', 'Webhook'] as $moduleName) {
             $this->assertTrue(
                 Module::has($moduleName) && Module::isEnabled($moduleName),
                 "Module {$moduleName} must exist and be enabled."

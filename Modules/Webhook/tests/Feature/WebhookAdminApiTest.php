@@ -2,15 +2,17 @@
 
 namespace Modules\Webhook\Tests\Feature;
 
-use Modules\Auth\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Modules\Auth\Enums\UserRole;
+use Modules\Auth\Models\User;
+use Modules\Gateway\Database\Seeders\GatewayDatabaseSeeder;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentGateway;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Models\Payment;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
 use Modules\Webhook\Enums\WebhookDeliveryStatus;
 use Modules\Webhook\Enums\WebhookEvent;
 use Modules\Webhook\Models\WebhookDelivery;
@@ -19,6 +21,17 @@ use Tests\TestCase;
 class WebhookAdminApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    private PaymentGateway $gateway;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(GatewayDatabaseSeeder::class);
+
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+    }
 
     private function createUser(UserRole $role = UserRole::SUPER_ADMIN, bool $isActive = true): User
     {
@@ -37,33 +50,37 @@ class WebhookAdminApiTest extends TestCase
 
         return Tenant::create(array_merge([
             'name' => 'Test Tenant '.$suffix,
-            'code' => 'TENANT-'.$suffix,
             'app_id' => 'app-'.$suffix,
-            'sandbox_api_key' => 'sandbox-api-key-'.$suffix,
-            'prod_api_key' => 'prod-api-key-'.$suffix,
-            'sandbox_secret_key' => 'sandbox-secret-key-'.$suffix,
-            'prod_secret_key' => 'prod-secret-key-'.$suffix,
-            'sandbox_webhook_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
-            'prod_webhook_url' => 'https://prod.tenant.test/webhooks/sigpay',
+            'environment' => Environment::SANDBOX,
+            'payment_gateway_id' => $this->gateway->id,
+            'api_key' => 'sig_'.$suffix,
+            'secret_key' => 'sk_'.$suffix,
+            'webhook_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
+            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
             'is_active' => true,
         ], $overrides));
     }
 
     private function createPayment(Tenant $tenant, array $overrides = []): Payment
     {
+        $idempotencyKey = $overrides['idempotency_key'] ?? Str::uuid()->toString();
+
         return Payment::create(array_merge([
             'tenant_id' => $tenant->id,
-            'environment' => VendorEnvironment::SANDBOX,
+            'payment_gateway_id' => $this->gateway->id,
+            'environment' => $tenant->environment,
             'reference_id' => 'PAY-'.Str::upper(Str::random(10)),
             'external_order_id' => 'ORD-'.Str::upper(Str::random(8)),
-            'idempotency_key' => Str::uuid()->toString(),
+            'idempotency_key' => $idempotencyKey,
+            'idempotency_hash' => hash('sha256', $idempotencyKey),
             'checkout_token' => Str::random(32),
             'amount' => 150000,
             'currency' => 'IDR',
             'status' => PaymentStatus::PAID,
-            'payment_channel_code' => 'QRIS',
             'customer_name' => 'John Doe',
             'customer_email' => 'john@example.com',
+            'customer_phone' => '081299887766',
+            'redirect_url' => 'https://sandbox.tenant.test/payment/result',
             'expires_at' => now()->addMinutes(30),
             'paid_at' => now(),
         ], $overrides));
@@ -76,7 +93,12 @@ class WebhookAdminApiTest extends TestCase
             'tenant_id' => $tenant->id,
             'event' => WebhookEvent::PAYMENT_PAID,
             'target_url' => 'https://sandbox.tenant.test/webhooks/sigpay',
-            'payload' => ['event' => 'payment.paid', 'referenceId' => $payment->reference_id],
+            'payload' => [
+                'event' => 'payment.paid',
+                'referenceId' => $payment->reference_id,
+                'gatewayCode' => 'e2pay',
+                'channelCode' => 'E2PAY_BCA_VA',
+            ],
             'status' => WebhookDeliveryStatus::PENDING,
             'attempt_count' => 0,
         ], $overrides));
@@ -103,13 +125,12 @@ class WebhookAdminApiTest extends TestCase
             ->assertJsonPath('data.data.0.status', WebhookDeliveryStatus::SUCCESS->value)
             ->assertJsonPath('data.data.0.tenant.id', $tenant->id)
             ->assertJsonPath('data.data.0.tenant.name', $tenant->name)
-            ->assertJsonPath('data.data.0.tenant.code', $tenant->code)
+            ->assertJsonPath('data.data.0.tenant.appId', $tenant->app_id)
             ->assertJsonPath('data.data.0.payment.id', $payment->id)
             ->assertJsonPath('data.data.0.payment.referenceId', $payment->reference_id)
-            ->assertJsonMissingPath('data.data.0.tenant.sandbox_api_key')
-            ->assertJsonMissingPath('data.data.0.tenant.sandbox_secret_key')
-            ->assertJsonMissingPath('data.data.0.tenant.prod_api_key')
-            ->assertJsonMissingPath('data.data.0.tenant.prod_secret_key');
+            ->assertJsonMissingPath('data.data.0.tenant.api_key')
+            ->assertJsonMissingPath('data.data.0.tenant.secret_key')
+            ->assertJsonMissingPath('data.data.0.tenant.secretKey');
     }
 
     public function test_admin_can_filter_search_sort_and_paginate_webhook_deliveries(): void
@@ -199,7 +220,7 @@ class WebhookAdminApiTest extends TestCase
             ->assertSee('WEBHOOK_DELIVERY_IN_PROGRESS');
 
         // 422 TENANT_WEBHOOK_URL_NOT_CONFIGURED
-        $tenant->update(['sandbox_webhook_url' => null]);
+        $tenant->update(['webhook_url' => null]);
         $failed = $this->createDelivery($tenant, $payment, [
             'event' => WebhookEvent::PAYMENT_FAILED,
             'status' => WebhookDeliveryStatus::FAILED,
@@ -218,8 +239,8 @@ class WebhookAdminApiTest extends TestCase
 
         $user = $this->createUser(UserRole::OPERATOR);
         $tenant = $this->createTenant([
-            'sandbox_webhook_url' => 'https://old-webhook.tenant.test/hook',
-            'sandbox_secret_key' => 'old-secret-key',
+            'webhook_url' => 'https://old-webhook.tenant.test/hook',
+            'secret_key' => 'old-secret-key',
         ]);
         $payment = $this->createPayment($tenant);
         $delivery = $this->createDelivery($tenant, $payment, [
@@ -231,8 +252,8 @@ class WebhookAdminApiTest extends TestCase
 
         // Rotate tenant URL and secret key
         $tenant->update([
-            'sandbox_webhook_url' => 'https://new-webhook.tenant.test/hook',
-            'sandbox_secret_key' => 'rotated-secret-key-999',
+            'webhook_url' => 'https://new-webhook.tenant.test/hook',
+            'secret_key' => 'rotated-secret-key-999',
         ]);
 
         $response = $this->actingAs($user, 'sanctum')

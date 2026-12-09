@@ -1,34 +1,34 @@
 # `be-sig-pay-2` Agent Guidelines
 
-Laravel 13 modular monolith (`nwidart/laravel-modules`) serving as the centralized payment gateway hub for PT Saraswanti Indo Genetech across five modules: `Modules/{Auth,Tenant,Vendor,Payment,Webhook}`.
+Laravel 13 modular monolith (`nwidart/laravel-modules`) serving as PT Saraswanti Indo Genetech's centralized payment gateway hub across five modules: `Modules/{Auth,Gateway,Tenant,Payment,Webhook}`.
 
 ## Document Pointers
 
-Read the matching document before acting on its branch:
+Load the matching document before editing its area:
 
-- **Checking product scope, Phase 1 vs. Phase 2 boundaries, or updating module delivery progress** → [docs/PRD.md](./docs/PRD.md) (master module checklist & release readiness criteria).
-- **Naming any class, table, column, route, or field** → [docs/GLOSSARY.md](./docs/GLOSSARY.md) (canonical domain vocabulary and `_Avoid_` list).
-- **Writing or editing PHP code** → [docs/CODE_STYLE.md](./docs/CODE_STYLE.md) (layering `Route -> Form Request -> Controller -> Service -> Model -> API Resource`, `$dto` pattern, `camelCase`/`snake_case`, UUIDs, security hygiene).
-- **Changing module boundaries, migrations, payment flows, events, or jobs** → [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (module dependency graph, ER schema, state machines, `VendorRoutingService` seam).
-- **Adding or changing endpoints, payloads, HMAC S2S, webhooks, or RBAC permissions** → [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) and update [sig-pay.postman_collection.json](./sig-pay.postman_collection.json) incrementally.
-- **Touching `E2PayFiuuAdapter`, Fiuu callbacks/returns, requery, void, or E2Pay channel mappings** → [docs/vendor/E2PAY.md](./docs/vendor/E2PAY.md) (hosts, exact MD5/HMAC formulas, parameter casing, and protocol gotchas).
-- **Reconsidering `Payment`/`PaymentAttempt` switching or vendor-agnostic routing** → [docs/adr/](./docs/adr/).
+- **Scope & module progress** → [docs/PRD.md](./docs/PRD.md) (Phase 1 boundaries, module tracker, release criteria).
+- **Domain vocabulary** → [docs/GLOSSARY.md](./docs/GLOSSARY.md) (canonical names for models, tables, routes, and `_Avoid_` list).
+- **PHP conventions** → [docs/CODE_STYLE.md](./docs/CODE_STYLE.md) (layering, `$dto`, casing, UUIDs, security hygiene).
+- **Schema, flows, & state machines** → [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (module boundaries, ER diagram, checkout/webhook/reconciliation flows).
+- **HTTP contracts & RBAC** → [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) and [sig-pay.postman_collection.json](./sig-pay.postman_collection.json).
+- **E2Pay protocol** → [docs/gateway/E2PAY.md](./docs/gateway/E2PAY.md) (hosts, MD5/HMAC formulas, Direct Server 1.4.0, Hosted CC, IPN ACK, requery, void).
+- **Architectural trade-offs** → [docs/adr/](./docs/adr/) (server-managed gateways, gateway-owned channels, `Payment`/`PaymentAttempt`, mutable `Tenant` snapshots, backend redirect proxy).
+- **Module specifications** → [docs/spec/](./docs/spec/) (`auth`, `gateway`, `tenant`, `payment`, `webhook`).
 
-## Always-On Invariants & Gotchas
+## Always-On Invariants
 
-- **Repo rules override skills:** Every invariant in `AGENTS.md` and `docs/` strictly overrides any skill workflow (including `/implement`, `/implement-spec`, `/tdd`, or `/to-tickets`). In particular, **NEVER run `git commit` or `git push` without explicit instruction from the user**, even if a skill instructs otherwise.
-- **Minimalist implementation:** Ship the smallest complete change that solves the task (Karpathy Guidelines & Ponytail). Inject concrete Services directly across modules; reserve interfaces for real multi-implementation seams (`VendorAdapterInterface`). Perform cross-module writes through the owning module's Service; pragmatic Eloquent reads (`belongsTo` / eager loading) are allowed for display and API Resources.
-- **Flat modules & explicit route versioning:** Keep module directories and controllers flat (no `V1/` folders); prefix endpoints with `Route::prefix('v1/...')` inside each module's `routes/api.php`.
-- **SQLite test / MySQL production parity:** Use `HasUuids`, `uuidMorphs` for polymorphic keys, and `string` columns paired with PHP backed Enum casts (avoid MySQL-only `ENUM` columns) so migrations behave identically on SQLite `:memory:` and MySQL.
-- **Config & security guardrails:** Read environment variables exclusively inside `config/*.php` (never call `env()` in `app/` or `Modules/`). Centralize all SIG Pay domain configuration (`auth`, `s2s`, `payment`, `reconciliation`, `webhook`) in `config/sigpay.php` using the `SIGPAY_*` prefix; reserve `Modules/<Name>/config/config.php` strictly for external module-specific technical settings (e.g., `E2PAY_FIUU_*` in `Vendor`). Whenever any new `env()` variable is introduced, document it in `.env.example` immediately. Route credit card payments strictly through vendor hosted/redirect pages (never accept, log, or store PAN/CVV). Return `secret_key` only once on creation or key rotation.
-- **Formatting specifics:** Omit `declare(strict_types=1);` in PHP files and keep `!` adjacent to its operand (`!$user`). Note that Laravel Pint's default preset enables `not_operator_with_successor_space`, which conflicts with `!$var` unless overridden in `pint.json`.
-- **Git & local tickets:** NEVER run `git commit` or `git push` without explicit instruction from the user. Local task tickets live in `docs/tickets/` (gitignored).
+- **Repo rules override skills:** Follow every invariant here and in `docs/` over any skill instruction. Run `git commit` or `git push` only when explicitly instructed by the user.
+- **Minimalist modular monolith:** Inject concrete Services across modules; reserve interfaces for real multi-implementation seams (`PaymentGatewayAdapterInterface`). Perform cross-module writes through the owning module's Service; use standard Eloquent `belongsTo`/eager loading for read display.
+- **Flat modules & versioned routes:** Keep module directories flat (no `V1/` folders) and declare `Route::prefix('v1/...')` inside each module's `routes/api.php`.
+- **SQLite / MySQL parity:** Use UUID PKs (`HasUuids`), `uuidMorphs`, and `string` columns cast to PHP backed Enums instead of MySQL-only `ENUM` columns.
+- **Config & secret hygiene:** Read `env()` exclusively inside `config/*.php` and document every new variable in `.env.example`. Centralize domain settings (`SIGPAY_*`) in `config/sigpay.php` and gateway credentials (`E2PAY_SANDBOX_*`, `E2PAY_PRODUCTION_*`) in `Modules/Gateway/config/config.php` — never store gateway credentials in DB or return them via HTTP. Return Tenant `secretKey` only once on create or key rotation. Route `CREDIT_CARD` exclusively through gateway hosted pages (never accept, log, or store PAN/CVV).
+- **PHP formatting:** Omit `declare(strict_types=1);` and keep `!` adjacent to its operand (`!$tenant`).
 
 ## Done Criteria
 
-Before reporting work complete:
+Before reporting implementation work complete, verify every item:
 
 1. `php artisan test` passes across root `tests/` and all `Modules/*/tests/`.
-2. `vendor/bin/pint --test` passes on modified files (or note only the `not_operator_with_successor_space` preset conflict if intentional).
-3. Any added or changed endpoint is reflected in [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) and [sig-pay.postman_collection.json](./sig-pay.postman_collection.json).
-4. When completing a full module, check off its row (`[x]`, **Done**) in [docs/PRD.md](./docs/PRD.md).
+2. `vendor/bin/pint --test` passes on modified files (note only Pint's `not_operator_with_successor_space` preset conflict if intentional).
+3. Every added or changed endpoint is updated in [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) and [sig-pay.postman_collection.json](./sig-pay.postman_collection.json).
+4. Completed modules are checked off (`[x]`, **Done**) in [docs/PRD.md](./docs/PRD.md).

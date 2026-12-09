@@ -17,19 +17,19 @@ class PaymentAttemptResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'vendorOrderId' => $this->vendor_order_id,
-            'vendorReferenceId' => $this->vendor_reference_id,
-            'paymentChannel' => $this->payment_channel_code,
+            'gatewayOrderId' => $this->gateway_order_id,
+            'gatewayReferenceId' => $this->gateway_reference_id,
+            'channelCode' => $this->channel_code,
             'amount' => $this->amount,
+            'currency' => $this->currency,
             'status' => $this->status->value,
-            'instruction' => $this->instruction_type !== null ? [
+            'instruction' => [
                 'type' => $this->instruction_type,
                 'payload' => $this->instruction_payload ?? [],
-            ] : null,
-            'failureCode' => $this->failure_code,
-            'failureMessage' => $this->failure_message,
-            'expiresAt' => $this->expires_at?->toIso8601String(),
-            'completedAt' => $this->completed_at?->toIso8601String(),
+            ],
+            'expiresAt' => $this->expires_at->toIso8601String(),
+            'paidAt' => $this->paid_at?->toIso8601String(),
+            'cancelledAt' => $this->cancelled_at?->toIso8601String(),
         ];
     }
 }

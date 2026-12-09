@@ -1,0 +1,11 @@
+{
+    "name": "Gateway",
+    "alias": "gateway",
+    "description": "Server-managed payment gateways, payment channels, and gateway adapters.",
+    "keywords": [],
+    "priority": 0,
+    "providers": [
+        "Modules\\Gateway\\Providers\\GatewayServiceProvider"
+    ],
+    "files": []
+}

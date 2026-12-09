@@ -12,22 +12,14 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->string('name', 150);
             $table->string('app_id', 64)->unique();
-            $table->string('sandbox_api_key', 64)->unique();
-            $table->text('sandbox_secret_key');
-            $table->string('prod_api_key', 64)->unique();
-            $table->text('prod_secret_key');
-            $table->foreignUuid('sandbox_vendor_account_id')
-                ->nullable()
-                ->constrained('vendor_accounts')
+            $table->string('environment', 20)->index();
+            $table->foreignUuid('payment_gateway_id')
+                ->constrained('payment_gateways')
                 ->restrictOnDelete();
-            $table->foreignUuid('prod_vendor_account_id')
-                ->nullable()
-                ->constrained('vendor_accounts')
-                ->restrictOnDelete();
-            $table->string('sandbox_webhook_url', 2048)->nullable();
-            $table->string('prod_webhook_url', 2048)->nullable();
-            $table->string('sandbox_default_redirect_url', 2048)->nullable();
-            $table->string('prod_default_redirect_url', 2048)->nullable();
+            $table->string('api_key', 64)->unique();
+            $table->text('secret_key');
+            $table->string('webhook_url', 2048)->nullable();
+            $table->string('redirect_url', 2048)->nullable();
             $table->boolean('is_active')->default(true)->index();
             $table->timestamps();
         });

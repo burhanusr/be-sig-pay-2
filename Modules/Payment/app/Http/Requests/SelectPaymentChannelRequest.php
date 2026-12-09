@@ -17,7 +17,7 @@ class SelectPaymentChannelRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'paymentChannel' => ['required', 'string', 'max:50'],
+            'channelCode' => ['required', 'string', 'max:64'],
         ];
     }
 }

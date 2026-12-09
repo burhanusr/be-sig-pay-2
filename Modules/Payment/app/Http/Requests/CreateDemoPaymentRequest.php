@@ -20,7 +20,7 @@ class CreateDemoPaymentRequest extends FormRequest
             'tenantId' => ['required', 'uuid'],
             'amount' => ['required', 'integer', 'min:1'],
             'externalOrderId' => ['nullable', 'string', 'max:120'],
-            'paymentChannel' => ['nullable', 'string', 'max:64'],
+            'description' => ['nullable', 'string', 'max:255'],
             'customer' => ['nullable', 'array'],
             'customer.name' => ['nullable', 'string', 'max:255'],
             'customer.email' => ['nullable', 'email', 'max:255'],

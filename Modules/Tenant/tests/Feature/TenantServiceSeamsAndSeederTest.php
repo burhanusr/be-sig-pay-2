@@ -2,18 +2,17 @@
 
 namespace Modules\Tenant\Tests\Feature;
 
-use App\Exceptions\BusinessException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Sanctum;
 use Modules\Auth\Enums\UserRole;
 use Modules\Auth\Models\User;
+use Modules\Gateway\Database\Seeders\GatewayDatabaseSeeder;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentGateway;
 use Modules\Tenant\Database\Seeders\TenantDatabaseSeeder;
 use Modules\Tenant\Models\Tenant;
 use Modules\Tenant\Services\TenantService;
-use Modules\Vendor\Database\Seeders\VendorDatabaseSeeder;
-use Modules\Vendor\Enums\VendorEnvironment;
-use Modules\Vendor\Models\VendorAccount;
 use Tests\TestCase;
 
 class TenantServiceSeamsAndSeederTest extends TestCase
@@ -24,7 +23,7 @@ class TenantServiceSeamsAndSeederTest extends TestCase
     {
         parent::setUp();
 
-        $this->seed(VendorDatabaseSeeder::class);
+        $this->seed(GatewayDatabaseSeeder::class);
 
         Route::middleware(['tenant.signature'])
             ->post('/api/v1/test-tenant-rotation-ping', function () {
@@ -34,17 +33,19 @@ class TenantServiceSeamsAndSeederTest extends TestCase
 
     private function createTenant(array $overrides = []): Tenant
     {
+        $e2pay = PaymentGateway::query()
+            ->where('code', 'e2pay')
+            ->firstOrFail();
+
         return Tenant::create(array_merge([
             'name' => 'Acme App',
             'app_id' => 'acme-app',
-            'sandbox_api_key' => 'pk_sbx_'.str_repeat('a', 32),
-            'sandbox_secret_key' => 'sk_sbx_'.str_repeat('b', 48),
-            'prod_api_key' => 'pk_live_'.str_repeat('c', 32),
-            'prod_secret_key' => 'sk_live_'.str_repeat('d', 48),
-            'sandbox_webhook_url' => 'https://sandbox.acme.test/webhook',
-            'prod_webhook_url' => 'https://prod.acme.test/webhook',
-            'sandbox_default_redirect_url' => 'https://sandbox.acme.test/redirect',
-            'prod_default_redirect_url' => 'https://prod.acme.test/redirect',
+            'environment' => Environment::SANDBOX,
+            'payment_gateway_id' => $e2pay->id,
+            'api_key' => 'sig_'.str_repeat('a', 32),
+            'secret_key' => 'sk_'.str_repeat('b', 48),
+            'webhook_url' => 'https://sandbox.acme.test/webhook',
+            'redirect_url' => 'https://sandbox.acme.test/redirect',
             'is_active' => true,
         ], $overrides));
     }
@@ -62,119 +63,57 @@ class TenantServiceSeamsAndSeederTest extends TestCase
         ];
     }
 
-    public function test_resolve_default_vendor_account_returns_active_account_for_environment(): void
+    public function test_sign_outbound_webhook_uses_tenant_secret_key(): void
     {
-        $sandboxAccount = VendorAccount::query()
-            ->where('environment', VendorEnvironment::SANDBOX->value)
-            ->firstOrFail();
-
-        $prodAccount = VendorAccount::create([
-            'vendor_id' => $sandboxAccount->vendor_id,
-            'code' => 'midtrans_prod_'.uniqid(),
-            'name' => 'Midtrans Prod',
-            'environment' => VendorEnvironment::PRODUCTION,
-            'is_active' => true,
+        $firstTenant = $this->createTenant([
+            'app_id' => 'first-app',
+            'api_key' => 'sig_'.str_repeat('a', 32),
+            'secret_key' => 'sk_'.str_repeat('b', 48),
         ]);
 
-        $tenant = $this->createTenant([
-            'sandbox_vendor_account_id' => $sandboxAccount->id,
-            'prod_vendor_account_id' => $prodAccount->id,
+        $secondTenant = $this->createTenant([
+            'app_id' => 'second-app',
+            'environment' => Environment::PRODUCTION,
+            'api_key' => 'sig_'.str_repeat('c', 32),
+            'secret_key' => 'sk_'.str_repeat('d', 48),
         ]);
 
-        $service = app(TenantService::class);
-
-        $resolvedSandbox = $service->resolveDefaultVendorAccount($tenant, VendorEnvironment::SANDBOX);
-        $resolvedProd = $service->resolveDefaultVendorAccount($tenant, VendorEnvironment::PRODUCTION);
-
-        $this->assertSame($sandboxAccount->id, $resolvedSandbox->id);
-        $this->assertSame($prodAccount->id, $resolvedProd->id);
-    }
-
-    public function test_resolve_default_vendor_account_throws_when_unset(): void
-    {
-        $tenant = $this->createTenant([
-            'sandbox_vendor_account_id' => null,
-            'prod_vendor_account_id' => null,
-        ]);
-
-        $service = app(TenantService::class);
-
-        try {
-            $service->resolveDefaultVendorAccount($tenant, VendorEnvironment::SANDBOX);
-            $this->fail('Expected BusinessException was not thrown.');
-        } catch (BusinessException $e) {
-            $this->assertSame(422, $e->status);
-            $this->assertSame('TENANT_VENDOR_ACCOUNT_NOT_CONFIGURED', $e->errorCode);
-        }
-    }
-
-    public function test_resolve_default_vendor_account_throws_when_account_or_parent_vendor_inactive(): void
-    {
-        $sandboxAccount = VendorAccount::query()
-            ->where('environment', VendorEnvironment::SANDBOX->value)
-            ->firstOrFail();
-
-        $tenant = $this->createTenant([
-            'sandbox_vendor_account_id' => $sandboxAccount->id,
-        ]);
-
-        $service = app(TenantService::class);
-
-        // Deactivate parent vendor
-        $sandboxAccount->vendor->update(['is_active' => false]);
-
-        try {
-            $service->resolveDefaultVendorAccount($tenant, VendorEnvironment::SANDBOX);
-            $this->fail('Expected BusinessException for inactive parent vendor.');
-        } catch (BusinessException $e) {
-            $this->assertSame(422, $e->status);
-        }
-    }
-
-    public function test_sign_outbound_webhook_uses_environment_isolated_secret_keys(): void
-    {
-        $tenant = $this->createTenant();
         $service = app(TenantService::class);
 
         $timestamp = 1735689600;
         $rawBody = '{"event":"payment.paid","amount":10000}';
 
-        $sandboxSig = $service->signOutboundWebhook($tenant, VendorEnvironment::SANDBOX, $timestamp, $rawBody);
-        $prodSig = $service->signOutboundWebhook($tenant, VendorEnvironment::PRODUCTION, $timestamp, $rawBody);
+        $firstSig = $service->signOutboundWebhook($firstTenant, $timestamp, $rawBody);
+        $secondSig = $service->signOutboundWebhook($secondTenant, $timestamp, $rawBody);
 
         $this->assertSame(
-            hash_hmac('sha256', "{$timestamp}.{$rawBody}", $tenant->sandbox_secret_key),
-            $sandboxSig
+            hash_hmac('sha256', "{$timestamp}.{$rawBody}", $firstTenant->secret_key),
+            $firstSig
         );
         $this->assertSame(
-            hash_hmac('sha256', "{$timestamp}.{$rawBody}", $tenant->prod_secret_key),
-            $prodSig
+            hash_hmac('sha256', "{$timestamp}.{$rawBody}", $secondTenant->secret_key),
+            $secondSig
         );
-        $this->assertNotSame($sandboxSig, $prodSig);
+        $this->assertNotSame($firstSig, $secondSig);
     }
 
-    public function test_resolve_webhook_and_default_redirect_urls_are_environment_isolated(): void
+    public function test_resolve_webhook_and_redirect_urls(): void
     {
         $tenant = $this->createTenant();
         $service = app(TenantService::class);
 
-        $this->assertSame('https://sandbox.acme.test/webhook', $service->resolveWebhookUrl($tenant, VendorEnvironment::SANDBOX));
-        $this->assertSame('https://prod.acme.test/webhook', $service->resolveWebhookUrl($tenant, VendorEnvironment::PRODUCTION));
-        $this->assertSame('https://sandbox.acme.test/redirect', $service->resolveDefaultRedirectUrl($tenant, VendorEnvironment::SANDBOX));
-        $this->assertSame('https://prod.acme.test/redirect', $service->resolveDefaultRedirectUrl($tenant, VendorEnvironment::PRODUCTION));
+        $this->assertSame('https://sandbox.acme.test/webhook', $service->resolveWebhookUrl($tenant));
+        $this->assertSame('https://sandbox.acme.test/redirect', $service->resolveRedirectUrl($tenant));
 
         $emptyTenant = $this->createTenant([
             'app_id' => 'empty-app',
-            'sandbox_api_key' => 'pk_sbx_'.str_repeat('e', 32),
-            'prod_api_key' => 'pk_live_'.str_repeat('f', 32),
-            'sandbox_webhook_url' => null,
-            'prod_webhook_url' => null,
-            'sandbox_default_redirect_url' => null,
-            'prod_default_redirect_url' => null,
+            'api_key' => 'sig_'.str_repeat('e', 32),
+            'webhook_url' => null,
+            'redirect_url' => null,
         ]);
 
-        $this->assertNull($service->resolveWebhookUrl($emptyTenant, VendorEnvironment::SANDBOX));
-        $this->assertNull($service->resolveDefaultRedirectUrl($emptyTenant, VendorEnvironment::PRODUCTION));
+        $this->assertNull($service->resolveWebhookUrl($emptyTenant));
+        $this->assertNull($service->resolveRedirectUrl($emptyTenant));
     }
 
     public function test_rotating_keys_immediately_invalidates_old_keys_on_tenant_signature_and_accepts_new_keys(): void
@@ -188,8 +127,8 @@ class TenantServiceSeamsAndSeederTest extends TestCase
         ]);
 
         $tenant = $this->createTenant();
-        $oldApiKey = $tenant->sandbox_api_key;
-        $oldSecretKey = $tenant->sandbox_secret_key;
+        $oldApiKey = $tenant->api_key;
+        $oldSecretKey = $tenant->secret_key;
 
         $body = json_encode(['ping' => true]);
 
@@ -200,11 +139,9 @@ class TenantServiceSeamsAndSeederTest extends TestCase
             $this->signedHeaders($oldApiKey, $oldSecretKey, 'POST', '/api/v1/test-tenant-rotation-ping', $body)
         )->assertOk();
 
-        // Rotate sandbox keys
+        // Rotate keys (no body)
         Sanctum::actingAs($admin);
-        $rotateResponse = $this->postJson("/api/v1/admin/tenants/{$tenant->id}/rotate-keys", [
-            'environment' => 'sandbox',
-        ]);
+        $rotateResponse = $this->postJson("/api/v1/admin/tenants/{$tenant->id}/rotate-keys");
         $rotateResponse->assertOk();
 
         $newApiKey = $rotateResponse->json('data.apiKey');
@@ -225,31 +162,34 @@ class TenantServiceSeamsAndSeederTest extends TestCase
         )->assertOk();
     }
 
-    public function test_tenant_database_seeder_is_idempotent_and_links_simulator_account(): void
+    public function test_tenant_database_seeder_is_idempotent_and_links_e2pay_gateway(): void
     {
         $this->seed(TenantDatabaseSeeder::class);
 
-        $demo = Tenant::query()->where('app_id', 'sig-demo')->first();
-        $this->assertNotNull($demo);
+        $sigConnect = Tenant::query()
+            ->where('app_id', 'sig-connect')
+            ->first();
+        $this->assertNotNull($sigConnect);
+        $this->assertSame(Environment::SANDBOX, $sigConnect->environment);
 
-        $simulatorAccount = VendorAccount::query()
-            ->where('name', 'SIG Pay Simulator Default')
-            ->where('environment', VendorEnvironment::SANDBOX->value)
+        $e2payGateway = PaymentGateway::query()
+            ->where('code', 'e2pay')
             ->first();
 
-        $this->assertNotNull($simulatorAccount);
-        $this->assertSame($simulatorAccount->id, $demo->sandbox_vendor_account_id);
+        $this->assertNotNull($e2payGateway);
+        $this->assertSame($e2payGateway->id, $sigConnect->payment_gateway_id);
+        $this->assertStringStartsWith('sig_', $sigConnect->api_key);
 
-        $originalApiKey = $demo->sandbox_api_key;
-        $originalSecretKey = $demo->sandbox_secret_key;
+        $originalApiKey = $sigConnect->api_key;
+        $originalSecretKey = $sigConnect->secret_key;
 
         // Run again — must not duplicate or overwrite credentials
         $this->seed(TenantDatabaseSeeder::class);
 
-        $this->assertSame(1, Tenant::query()->where('app_id', 'sig-demo')->count());
-        $demo->refresh();
-        $this->assertSame($originalApiKey, $demo->sandbox_api_key);
-        $this->assertSame($originalSecretKey, $demo->sandbox_secret_key);
+        $this->assertSame(1, Tenant::query()->where('app_id', 'sig-connect')->count());
+        $sigConnect->refresh();
+        $this->assertSame($originalApiKey, $sigConnect->api_key);
+        $this->assertSame($originalSecretKey, $sigConnect->secret_key);
     }
 
     public function test_tenant_database_seeder_is_noop_in_production(): void
@@ -259,7 +199,7 @@ class TenantServiceSeamsAndSeederTest extends TestCase
 
         try {
             app(TenantDatabaseSeeder::class)->run();
-            $this->assertNull(Tenant::query()->where('app_id', 'sig-demo')->first());
+            $this->assertNull(Tenant::query()->where('app_id', 'sig-connect')->first());
         } finally {
             app()->detectEnvironment(fn () => $originalEnv);
         }

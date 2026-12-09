@@ -16,8 +16,8 @@ enum UserRole: string
         return match ($this) {
             self::SUPER_ADMIN => self::allPermissions(),
             self::OPERATOR => [
+                'gateways.view',
                 'tenants.view',
-                'vendors.view',
                 'payments.view',
                 'payments.create_demo',
                 'payments.reconcile',
@@ -25,8 +25,8 @@ enum UserRole: string
                 'webhooks.retry',
             ],
             self::VIEWER => [
+                'gateways.view',
                 'tenants.view',
-                'vendors.view',
                 'payments.view',
                 'webhooks.view',
             ],
@@ -44,10 +44,10 @@ enum UserRole: string
     public static function allPermissions(): array
     {
         return [
+            'gateways.view',
+            'gateways.manage',
             'tenants.view',
             'tenants.manage',
-            'vendors.view',
-            'vendors.manage',
             'payments.view',
             'payments.create_demo',
             'payments.reconcile',

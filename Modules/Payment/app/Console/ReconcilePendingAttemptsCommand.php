@@ -9,7 +9,7 @@ class ReconcilePendingAttemptsCommand extends Command
 {
     protected $signature = 'payments:reconcile-pending';
 
-    protected $description = 'Reconcile pending payment attempts against external vendor status APIs';
+    protected $description = 'Reconcile pending payment attempts against external payment gateway status APIs';
 
     public function handle(ReconciliationService $reconciliationService): int
     {

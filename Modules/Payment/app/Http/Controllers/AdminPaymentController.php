@@ -5,10 +5,10 @@ namespace Modules\Payment\Http\Controllers;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Modules\Payment\Http\Requests\CreateDemoPaymentRequest;
+use Modules\Payment\Http\Requests\IndexGatewayWebhookRequest;
 use Modules\Payment\Http\Requests\IndexPaymentRequest;
-use Modules\Payment\Http\Requests\IndexVendorCallbackRequest;
 use Modules\Payment\Http\Resources\AdminPaymentResource;
-use Modules\Payment\Http\Resources\VendorCallbackResource;
+use Modules\Payment\Http\Resources\GatewayWebhookResource;
 use Modules\Payment\Services\AdminPaymentService;
 
 class AdminPaymentController extends Controller
@@ -55,7 +55,7 @@ class AdminPaymentController extends Controller
             'tenantId' => $request->validated('tenantId'),
             'amount' => $request->validated('amount'),
             'externalOrderId' => $request->validated('externalOrderId'),
-            'paymentChannel' => $request->validated('paymentChannel'),
+            'description' => $request->validated('description'),
             'customer' => $request->validated('customer'),
             'redirectUrl' => $request->validated('redirectUrl'),
         ];
@@ -79,24 +79,24 @@ class AdminPaymentController extends Controller
         );
     }
 
-    public function vendorCallbacks(IndexVendorCallbackRequest $request): JsonResponse
+    public function gatewayWebhooks(IndexGatewayWebhookRequest $request): JsonResponse
     {
         $dto = [
             'page' => $request->validated('page', 1),
             'perPage' => $request->validated('perPage', 15),
             'search' => $request->validated('search'),
-            'vendorCode' => $request->validated('vendorCode'),
+            'gatewayCode' => $request->validated('gatewayCode'),
             'processingStatus' => $request->validated('processingStatus'),
             'signatureValid' => $request->has('signatureValid') ? $request->boolean('signatureValid') : null,
             'sortField' => $request->validated('sortField', 'createdAt'),
             'sortDirection' => $request->validated('sortDirection', 'desc'),
         ];
 
-        $callbacks = $this->adminPaymentService->paginateVendorCallbacks($dto);
+        $webhooks = $this->adminPaymentService->paginateGatewayWebhooks($dto);
 
         return response()->success(
-            VendorCallbackResource::collection($callbacks)->response()->getData(true),
-            'Vendor callbacks retrieved successfully.'
+            GatewayWebhookResource::collection($webhooks)->response()->getData(true),
+            'Gateway webhooks retrieved successfully.'
         );
     }
 }

@@ -3,28 +3,25 @@
 namespace Modules\Payment\Services;
 
 use App\Exceptions\BusinessException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Modules\Gateway\Data\GatewayCancelRequest;
+use Modules\Gateway\Data\GatewayChargeRequest;
+use Modules\Gateway\Models\PaymentChannel;
+use Modules\Gateway\Services\GatewayService;
 use Modules\Payment\Enums\PaymentAttemptStatus;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Events\PaymentStatusChanged;
 use Modules\Payment\Models\Payment;
 use Modules\Payment\Models\PaymentAttempt;
-use Modules\Vendor\Data\VendorCancelRequest;
-use Modules\Vendor\Data\VendorChargeRequest;
-use Modules\Vendor\Enums\VendorCode;
-use Modules\Vendor\Enums\VendorEnvironment;
-use Modules\Vendor\Models\VendorChannel;
-use Modules\Vendor\Services\VendorService;
 use Throwable;
 
 class HostedCheckoutService
 {
     public function __construct(
-        private readonly VendorRoutingService $routingService,
-        private readonly VendorService $vendorService,
+        private readonly GatewayService $gatewayService,
     ) {}
 
     /**
@@ -35,7 +32,7 @@ class HostedCheckoutService
     public function getCheckout(string $checkoutToken): array
     {
         $payment = Payment::query()
-            ->with(['tenant', 'latestAttempt'])
+            ->with(['tenant', 'paymentGateway', 'latestAttempt'])
             ->where('checkout_token', $checkoutToken)
             ->first();
 
@@ -45,19 +42,11 @@ class HostedCheckoutService
 
         $payment = $this->expireIfNeeded($payment);
 
-        $vendorAccount = $this->routingService->resolve(
-            $payment->tenant,
-            $payment->environment,
-            $payment->amount,
-            null,
-            $payment->metadata ?? [],
-        );
-
-        $vendorChannels = $this->vendorService->getAvailableChannelsForAccount($vendorAccount, $payment->amount);
+        $availableChannels = $this->gatewayService->getAvailableChannels($payment->paymentGateway, $payment->amount);
 
         return [
             'payment' => $payment,
-            'availablePaymentChannels' => $this->groupChannelsByMethod($vendorChannels),
+            'availablePaymentChannels' => $this->groupChannelsByCategory($availableChannels),
         ];
     }
 
@@ -69,9 +58,10 @@ class HostedCheckoutService
      */
     public function selectChannel(string $checkoutToken, array $dto): array
     {
-        $paymentChannelCode = $dto['paymentChannel'];
+        $channelCode = (string) $dto['channelCode'];
+
         $payment = Payment::query()
-            ->with(['tenant', 'latestAttempt'])
+            ->with(['tenant', 'paymentGateway', 'latestAttempt'])
             ->where('checkout_token', $checkoutToken)
             ->first();
 
@@ -93,23 +83,16 @@ class HostedCheckoutService
             );
         }
 
-        $vendorAccount = $this->routingService->resolve(
-            $payment->tenant,
-            $payment->environment,
-            $payment->amount,
-            $paymentChannelCode,
-            $payment->metadata ?? [],
-        );
-
-        $availableChannels = $this->vendorService->getAvailableChannelsForAccount($vendorAccount, $payment->amount);
-        $groupedChannels = $this->groupChannelsByMethod($availableChannels);
+        $paymentGateway = $payment->paymentGateway;
+        $availableChannels = $this->gatewayService->getAvailableChannels($paymentGateway, $payment->amount);
+        $groupedChannels = $this->groupChannelsByCategory($availableChannels);
 
         $activeAttempt = $payment->latestAttempt;
         if (
             $activeAttempt !== null
             && $activeAttempt->status === PaymentAttemptStatus::PENDING
-            && $activeAttempt->payment_channel_code === $paymentChannelCode
-            && ($activeAttempt->expires_at === null || now()->lt($activeAttempt->expires_at))
+            && $activeAttempt->channel_code === $channelCode
+            && now()->lt($activeAttempt->expires_at)
         ) {
             return [
                 'payment' => $payment,
@@ -117,185 +100,92 @@ class HostedCheckoutService
             ];
         }
 
-        $vendorChannel = $this->vendorService->resolveVendorChannel($vendorAccount, $paymentChannelCode, $payment->amount);
+        $channel = $this->gatewayService->resolveActiveChannel($paymentGateway, $channelCode, $payment->amount);
+        $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $payment->environment);
 
         if ($activeAttempt !== null && $activeAttempt->status === PaymentAttemptStatus::PENDING) {
-            $activeAttempt->loadMissing(['vendorAccount.vendor', 'vendorChannel']);
-            $this->cancelPendingAttemptBestEffort($activeAttempt);
+            $activeAttempt->loadMissing(['paymentGateway', 'paymentChannel']);
+            $this->cancelPendingAttemptBestEffort($payment, $activeAttempt);
         }
 
-        $attemptId = 'ATT-'.(string) Str::ulid();
-        $attemptExpiresAt = $this->computeAttemptExpiresAt($payment->expires_at, $vendorChannel->default_expiry_minutes);
+        $gatewayOrderId = 'ATT-'.Str::ulid()->toBase32();
+        $attemptExpiresAt = $this->computeAttemptExpiresAt($payment->expires_at, $channel->default_expiry_minutes);
 
-        $chargeRequest = new VendorChargeRequest(
-            vendorOrderId: $attemptId,
+        $gatewayCode = $paymentGateway->code;
+        $redirectUrl = url("/api/v1/gateways/{$gatewayCode}/redirect");
+        $webhookUrl = url("/api/v1/gateways/{$gatewayCode}/webhook");
+        $cancelUrl = url("/api/v1/gateways/{$gatewayCode}/redirect?cancelled=1&orderid={$gatewayOrderId}");
+
+        $chargeRequest = new GatewayChargeRequest(
+            gatewayOrderId: $gatewayOrderId,
             amount: $payment->amount,
             currency: $payment->currency,
-            description: $payment->description ?? "Payment {$payment->reference_id}",
             customerName: $payment->customer_name,
             customerEmail: $payment->customer_email,
             customerPhone: $payment->customer_phone,
-            callbackUrl: url('/api/v1/webhooks/'.$vendorAccount->vendor->code->value),
-            returnUrl: $payment->redirect_url,
+            description: $payment->description ?? "Payment {$payment->reference_id}",
+            returnUrl: $redirectUrl,
+            webhookUrl: $webhookUrl,
+            cancelUrl: $cancelUrl,
             expiresAt: $attemptExpiresAt,
-            metadata: $payment->metadata ?? [],
         );
 
-        $adapter = $this->vendorService->adapterFor($vendorAccount);
-        $vendorResponse = $adapter->charge($vendorAccount, $vendorChannel, $chargeRequest);
+        $adapter = $this->gatewayService->adapterFor($paymentGateway);
+        $chargeResponse = $adapter->charge($paymentGateway, $channel, $chargeRequest, $payment->environment);
 
-        $finalExpiresAt = $attemptExpiresAt;
-        if ($vendorResponse->expiresAt !== null && $vendorResponse->expiresAt->lt($finalExpiresAt)) {
-            $finalExpiresAt = $vendorResponse->expiresAt;
-        }
+        $finalExpiresAt = $chargeResponse->expiresAt->lt($attemptExpiresAt)
+            ? $chargeResponse->expiresAt
+            : $attemptExpiresAt;
 
         PaymentAttempt::create([
             'payment_id' => $payment->id,
-            'attempt_id' => $attemptId,
-            'vendor_order_id' => $attemptId,
-            'vendor_account_id' => $vendorAccount->id,
-            'vendor_channel_id' => $vendorChannel->id,
-            'payment_channel_code' => $paymentChannelCode,
-            'status' => PaymentAttemptStatus::PENDING,
+            'payment_gateway_id' => $paymentGateway->id,
+            'payment_channel_id' => $channel->id,
+            'gateway_order_id' => $gatewayOrderId,
+            'gateway_reference_id' => $chargeResponse->gatewayReferenceId,
+            'channel_code' => $channel->code,
             'amount' => $payment->amount,
             'currency' => $payment->currency,
-            'vendor_reference_id' => $vendorResponse->vendorReferenceId,
-            'instruction_type' => $vendorResponse->instructionType,
-            'instruction_payload' => $vendorResponse->instructionPayload,
-            'raw_response_payload' => $vendorResponse->rawResponse,
+            'status' => PaymentAttemptStatus::PENDING,
+            'instruction_type' => $chargeResponse->instructionType,
+            'instruction_payload' => $chargeResponse->instructionPayload,
+            'raw_gateway_response' => $chargeResponse->rawResponse,
             'expires_at' => $finalExpiresAt,
         ]);
 
         return [
-            'payment' => $payment->fresh(['tenant', 'latestAttempt']),
+            'payment' => $payment->fresh(['tenant', 'paymentGateway', 'latestAttempt']),
             'availablePaymentChannels' => $groupedChannels,
         ];
     }
 
     /**
-     * Simulate PAID or FAILED outcome for a sandbox simulator payment.
+     * Group available gateway-owned channels by category, preserving sort order.
      *
-     * @return array{payment: Payment, availablePaymentChannels: array<int, array<string, mixed>>}
-     */
-    public function simulate(string $checkoutToken, array $dto): array
-    {
-        $targetStatus = $dto['status'];
-        $payment = Payment::query()
-            ->with(['tenant', 'latestAttempt.vendorAccount.vendor'])
-            ->where('checkout_token', $checkoutToken)
-            ->first();
-
-        if ($payment === null) {
-            throw new BusinessException('Checkout session not found.', 404, 'NOT_FOUND');
-        }
-
-        $payment = $this->expireIfNeeded($payment);
-
-        if ($payment->status === PaymentStatus::EXPIRED) {
-            throw new BusinessException('Payment has expired.', 409, 'PAYMENT_EXPIRED');
-        }
-
-        if ($payment->status !== PaymentStatus::PENDING) {
-            throw new BusinessException(
-                "Payment in status {$payment->status->value} cannot be simulated.",
-                409,
-                'PAYMENT_NOT_PENDING',
-            );
-        }
-
-        if ($payment->environment !== VendorEnvironment::SANDBOX) {
-            throw new BusinessException('Simulation is only allowed in sandbox environment.', 403, 'SIMULATE_NOT_ALLOWED');
-        }
-
-        $activeAttempt = $payment->latestAttempt;
-        if ($activeAttempt === null || $activeAttempt->status !== PaymentAttemptStatus::PENDING) {
-            throw new BusinessException('No active pending attempt to simulate.', 422, 'NO_ACTIVE_ATTEMPT');
-        }
-
-        if ($activeAttempt->vendorAccount?->vendor?->code !== VendorCode::SIMULATOR) {
-            throw new BusinessException('Simulation is only allowed for simulator vendor.', 403, 'SIMULATE_NOT_ALLOWED');
-        }
-
-        $newPaymentStatus = PaymentStatus::from($targetStatus);
-        $newAttemptStatus = PaymentAttemptStatus::from($targetStatus);
-
-        $updatedPayment = DB::transaction(function () use ($payment, $activeAttempt, $newPaymentStatus, $newAttemptStatus): Payment {
-            $lockedPayment = Payment::query()
-                ->where('id', $payment->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            $lockedAttempt = PaymentAttempt::query()
-                ->where('id', $activeAttempt->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            $previousStatus = $lockedPayment->status;
-
-            $lockedAttempt->update([
-                'status' => $newAttemptStatus,
-                'completed_at' => $newAttemptStatus === PaymentAttemptStatus::PAID ? now() : null,
-            ]);
-
-            $lockedPayment->update([
-                'status' => $newPaymentStatus,
-                'paid_at' => $newPaymentStatus === PaymentStatus::PAID ? now() : null,
-            ]);
-
-            DB::afterCommit(function () use ($lockedPayment, $previousStatus, $newPaymentStatus): void {
-                PaymentStatusChanged::dispatch($lockedPayment->fresh(), $previousStatus, $newPaymentStatus);
-            });
-
-            return $lockedPayment->fresh(['tenant', 'latestAttempt']);
-        });
-
-        $vendorAccount = $this->routingService->resolve(
-            $updatedPayment->tenant,
-            $updatedPayment->environment,
-            $updatedPayment->amount,
-            null,
-            $updatedPayment->metadata ?? [],
-        );
-
-        $availableChannels = $this->vendorService->getAvailableChannelsForAccount($vendorAccount, $updatedPayment->amount);
-
-        return [
-            'payment' => $updatedPayment,
-            'availablePaymentChannels' => $this->groupChannelsByMethod($availableChannels),
-        ];
-    }
-
-    /**
-     * Group available vendor channels by PaymentMethod, preserving sort order.
-     *
-     * @param  Collection<int, VendorChannel>  $vendorChannels
+     * @param  Collection<int, PaymentChannel>  $channels
      * @return array<int, array<string, mixed>>
      */
-    private function groupChannelsByMethod(Collection $vendorChannels): array
+    private function groupChannelsByCategory(Collection $channels): array
     {
         $grouped = [];
 
-        foreach ($vendorChannels as $vendorChannel) {
-            $channel = $vendorChannel->paymentChannel;
-            $method = $channel->paymentMethod;
+        foreach ($channels as $channel) {
+            $categoryCode = $channel->category->value;
 
-            if (!isset($grouped[$method->code])) {
-                $grouped[$method->code] = [
-                    'method' => [
-                        'code' => $method->code,
-                        'name' => $method->name,
-                        'sortOrder' => $method->sort_order,
-                    ],
+            if (!isset($grouped[$categoryCode])) {
+                $grouped[$categoryCode] = [
+                    'category' => $categoryCode,
                     'channels' => [],
                 ];
             }
 
-            $grouped[$method->code]['channels'][] = [
+            $grouped[$categoryCode]['channels'][] = [
                 'code' => $channel->code,
                 'name' => $channel->name,
-                'minAmount' => $vendorChannel->min_amount,
-                'maxAmount' => $vendorChannel->max_amount,
-                'defaultExpiryMinutes' => $vendorChannel->default_expiry_minutes,
+                'icon' => $channel->icon,
+                'minAmount' => $channel->min_amount,
+                'maxAmount' => $channel->max_amount,
+                'defaultExpiryMinutes' => $channel->default_expiry_minutes,
                 'sortOrder' => $channel->sort_order,
             ];
         }
@@ -305,7 +195,7 @@ class HostedCheckoutService
 
     private function expireIfNeeded(Payment $payment): Payment
     {
-        if ($payment->status !== PaymentStatus::PENDING || $payment->expires_at === null || now()->lt($payment->expires_at)) {
+        if ($payment->status !== PaymentStatus::PENDING || now()->lt($payment->expires_at)) {
             return $payment;
         }
 
@@ -315,8 +205,8 @@ class HostedCheckoutService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($locked->status !== PaymentStatus::PENDING || $locked->expires_at === null || now()->lt($locked->expires_at)) {
-                return $locked->load(['tenant', 'latestAttempt']);
+            if ($locked->status !== PaymentStatus::PENDING || now()->lt($locked->expires_at)) {
+                return $locked->load(['tenant', 'paymentGateway', 'latestAttempt']);
             }
 
             $previousStatus = $locked->status;
@@ -334,42 +224,44 @@ class HostedCheckoutService
                 PaymentStatusChanged::dispatch($locked->fresh(), $previousStatus, PaymentStatus::EXPIRED);
             });
 
-            return $locked->fresh(['tenant', 'latestAttempt']);
+            return $locked->fresh(['tenant', 'paymentGateway', 'latestAttempt']);
         });
     }
 
-    private function cancelPendingAttemptBestEffort(PaymentAttempt $attempt): void
+    private function cancelPendingAttemptBestEffort(Payment $payment, PaymentAttempt $attempt): void
     {
+        $cancelled = false;
+
         try {
-            $adapter = $this->vendorService->adapterFor($attempt->vendorAccount);
+            $adapter = $this->gatewayService->adapterFor($attempt->paymentGateway);
             $cancelResponse = $adapter->cancel(
-                $attempt->vendorAccount,
-                new VendorCancelRequest(
-                    vendorOrderId: $attempt->vendor_order_id,
-                    vendorReferenceId: $attempt->vendor_reference_id,
-                    paymentChannelCode: $attempt->payment_channel_code,
+                $attempt->paymentGateway,
+                new GatewayCancelRequest(
+                    gatewayOrderId: $attempt->gateway_order_id,
+                    gatewayReferenceId: $attempt->gateway_reference_id,
+                    channelCode: $attempt->channel_code,
+                    channelCategory: $attempt->paymentChannel?->category,
                     amount: $attempt->amount,
-                    vendorChannelCode: $attempt->vendorChannel?->vendor_channel_code,
                 ),
+                $payment->environment,
             );
 
-            $attempt->update([
-                'status' => $cancelResponse->cancelled ? PaymentAttemptStatus::CANCELLED : PaymentAttemptStatus::SUPERSEDED,
-                'cancelled_at' => now(),
-            ]);
+            $cancelled = $cancelResponse->cancelled;
         } catch (Throwable) {
-            $attempt->update([
-                'status' => PaymentAttemptStatus::SUPERSEDED,
-                'cancelled_at' => now(),
-            ]);
+            $cancelled = false;
         }
+
+        $attempt->update([
+            'status' => $cancelled ? PaymentAttemptStatus::CANCELLED : PaymentAttemptStatus::SUPERSEDED,
+            'cancelled_at' => now(),
+        ]);
     }
 
-    private function computeAttemptExpiresAt(?Carbon $paymentExpiresAt, int $defaultExpiryMinutes): Carbon
+    private function computeAttemptExpiresAt(Carbon $paymentExpiresAt, int $defaultExpiryMinutes): Carbon
     {
         $channelExpiry = now()->addMinutes($defaultExpiryMinutes);
 
-        if ($paymentExpiresAt !== null && $paymentExpiresAt->lt($channelExpiry)) {
+        if ($paymentExpiresAt->lt($channelExpiry)) {
             return $paymentExpiresAt;
         }
 

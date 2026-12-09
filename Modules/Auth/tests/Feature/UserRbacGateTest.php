@@ -55,14 +55,19 @@ class UserRbacGateTest extends TestCase
             'is_active' => true,
         ]);
 
+        $this->assertTrue(Gate::forUser($superAdmin)->allows('gateways.view'));
+        $this->assertTrue(Gate::forUser($superAdmin)->allows('gateways.manage'));
         $this->assertTrue(Gate::forUser($superAdmin)->allows('tenants.manage'));
-        $this->assertTrue(Gate::forUser($superAdmin)->allows('vendors.manage'));
+        $this->assertFalse(Gate::forUser($superAdmin)->allows('vendors.manage'));
 
+        $this->assertTrue(Gate::forUser($operator)->allows('gateways.view'));
+        $this->assertFalse(Gate::forUser($operator)->allows('gateways.manage'));
         $this->assertTrue(Gate::forUser($operator)->allows('payments.reconcile'));
         $this->assertTrue(Gate::forUser($operator)->allows('webhooks.retry'));
         $this->assertFalse(Gate::forUser($operator)->allows('tenants.manage'));
-        $this->assertFalse(Gate::forUser($operator)->allows('vendors.manage'));
 
+        $this->assertTrue(Gate::forUser($viewer)->allows('gateways.view'));
+        $this->assertFalse(Gate::forUser($viewer)->allows('gateways.manage'));
         $this->assertTrue(Gate::forUser($viewer)->allows('payments.view'));
         $this->assertFalse(Gate::forUser($viewer)->allows('payments.create_demo'));
         $this->assertFalse(Gate::forUser($viewer)->allows('webhooks.retry'));

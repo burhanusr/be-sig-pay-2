@@ -2,9 +2,9 @@
 
 use Illuminate\Support\Facades\Route;
 use Modules\Payment\Http\Controllers\AdminPaymentController;
+use Modules\Payment\Http\Controllers\GatewayWebhookController;
 use Modules\Payment\Http\Controllers\HostedCheckoutController;
 use Modules\Payment\Http\Controllers\PaymentController;
-use Modules\Payment\Http\Controllers\VendorCallbackController;
 
 Route::middleware(['auth:sanctum'])->prefix('v1/admin/payments')->group(function (): void {
     Route::get('', [AdminPaymentController::class, 'index'])->middleware('can:payments.view');
@@ -13,8 +13,8 @@ Route::middleware(['auth:sanctum'])->prefix('v1/admin/payments')->group(function
     Route::post('{id}/sync', [AdminPaymentController::class, 'sync'])->middleware('can:payments.reconcile');
 });
 
-Route::middleware(['auth:sanctum'])->prefix('v1/admin/vendor-callbacks')->group(function (): void {
-    Route::get('', [AdminPaymentController::class, 'vendorCallbacks'])->middleware('can:payments.view');
+Route::middleware(['auth:sanctum'])->prefix('v1/admin/gateway-webhooks')->group(function (): void {
+    Route::get('', [AdminPaymentController::class, 'gatewayWebhooks'])->middleware('can:payments.view');
 });
 
 Route::prefix('v1/payments')
@@ -30,11 +30,10 @@ Route::prefix('v1/checkout')
     ->group(function (): void {
         Route::get('/{checkoutToken}', [HostedCheckoutController::class, 'show']);
         Route::post('/{checkoutToken}/attempts', [HostedCheckoutController::class, 'selectChannel']);
-        Route::post('/{checkoutToken}/simulate', [HostedCheckoutController::class, 'simulate']);
     });
 
-Route::prefix('v1/callbacks/vendors')
+Route::prefix('v1/gateways')
     ->group(function (): void {
-        Route::post('/{vendorCode}', [VendorCallbackController::class, 'handle']);
-        Route::match(['get', 'post'], '/{vendorCode}/return', [VendorCallbackController::class, 'return']);
+        Route::post('/{gatewayCode}/webhook', [GatewayWebhookController::class, 'webhook']);
+        Route::match(['get', 'post'], '/{gatewayCode}/redirect', [GatewayWebhookController::class, 'redirect']);
     });

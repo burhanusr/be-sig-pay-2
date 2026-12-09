@@ -7,10 +7,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Models\PaymentGateway;
 use Modules\Payment\Enums\PaymentAnomalyFlag;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
 use Modules\Webhook\Models\WebhookDelivery;
 
 class Payment extends Model
@@ -19,22 +20,23 @@ class Payment extends Model
 
     protected $fillable = [
         'tenant_id',
+        'payment_gateway_id',
         'environment',
         'reference_id',
         'external_order_id',
         'idempotency_key',
+        'idempotency_hash',
         'checkout_token',
         'amount',
         'currency',
+        'description',
         'status',
         'anomaly_flag',
-        'payment_channel_code',
         'customer_name',
         'customer_email',
         'customer_phone',
-        'description',
-        'redirect_url',
         'metadata',
+        'redirect_url',
         'expires_at',
         'paid_at',
         'cancelled_at',
@@ -43,7 +45,7 @@ class Payment extends Model
     protected function casts(): array
     {
         return [
-            'environment' => VendorEnvironment::class,
+            'environment' => Environment::class,
             'amount' => 'integer',
             'status' => PaymentStatus::class,
             'anomaly_flag' => PaymentAnomalyFlag::class,
@@ -57,6 +59,11 @@ class Payment extends Model
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
+    }
+
+    public function paymentGateway(): BelongsTo
+    {
+        return $this->belongsTo(PaymentGateway::class, 'payment_gateway_id');
     }
 
     public function attempts(): HasMany

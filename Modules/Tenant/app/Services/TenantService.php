@@ -6,15 +6,14 @@ use App\Exceptions\BusinessException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Modules\Gateway\Enums\Environment;
+use Modules\Gateway\Services\GatewayService;
 use Modules\Tenant\Models\Tenant;
-use Modules\Vendor\Enums\VendorEnvironment;
-use Modules\Vendor\Models\VendorAccount;
-use Modules\Vendor\Services\VendorService;
 
 class TenantService
 {
     public function __construct(
-        private readonly VendorService $vendorService,
+        private readonly GatewayService $gatewayService,
     ) {}
 
     /**
@@ -22,10 +21,7 @@ class TenantService
      */
     public function paginate(array $dto): LengthAwarePaginator
     {
-        $query = Tenant::query()->with([
-            'sandboxVendorAccount.vendor',
-            'prodVendorAccount.vendor',
-        ]);
+        $query = Tenant::query()->with(['paymentGateway']);
 
         if (!empty($dto['search'])) {
             $searchTerm = $dto['search'];
@@ -35,6 +31,14 @@ class TenantService
             });
         }
 
+        if (!empty($dto['environment'])) {
+            $query->where('environment', $dto['environment']);
+        }
+
+        if (!empty($dto['paymentGatewayId'])) {
+            $query->where('payment_gateway_id', $dto['paymentGatewayId']);
+        }
+
         if (array_key_exists('isActive', $dto) && $dto['isActive'] !== null) {
             $query->where('is_active', (bool) $dto['isActive']);
         }
@@ -42,12 +46,14 @@ class TenantService
         $sortColumnMap = [
             'name' => 'name',
             'appId' => 'app_id',
+            'environment' => 'environment',
             'createdAt' => 'created_at',
+            'updatedAt' => 'updated_at',
             'isActive' => 'is_active',
         ];
 
         $sortColumn = $sortColumnMap[$dto['sortField'] ?? 'name'] ?? 'name';
-        $sortDirection = $dto['sortDirection'] ?? 'asc';
+        $sortDirection = ($dto['sortDirection'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
         $perPage = (int) ($dto['perPage'] ?? 15);
         $page = (int) ($dto['page'] ?? 1);
 
@@ -59,7 +65,7 @@ class TenantService
     public function findOrFail(string $id): Tenant
     {
         return Tenant::query()
-            ->with(['sandboxVendorAccount.vendor', 'prodVendorAccount.vendor'])
+            ->with(['paymentGateway'])
             ->findOrFail($id);
     }
 
@@ -68,29 +74,25 @@ class TenantService
      */
     public function create(array $dto): Tenant
     {
-        $this->validateVendorAccountIfPresent($dto['sandboxVendorAccountId'] ?? null, VendorEnvironment::SANDBOX);
-        $this->validateVendorAccountIfPresent($dto['prodVendorAccountId'] ?? null, VendorEnvironment::PRODUCTION);
+        $environment = Environment::from($dto['environment']);
+        $paymentGateway = $this->gatewayService->findGatewayOrFail($dto['paymentGatewayId']);
+        $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $environment);
 
-        $sandboxKeys = $this->generateKeyPair(VendorEnvironment::SANDBOX);
-        $prodKeys = $this->generateKeyPair(VendorEnvironment::PRODUCTION);
+        $keys = $this->generateKeyPair();
 
         $tenant = Tenant::create([
             'name' => $dto['name'],
             'app_id' => $dto['appId'],
-            'sandbox_api_key' => $sandboxKeys['apiKey'],
-            'sandbox_secret_key' => $sandboxKeys['secretKey'],
-            'prod_api_key' => $prodKeys['apiKey'],
-            'prod_secret_key' => $prodKeys['secretKey'],
-            'sandbox_vendor_account_id' => $dto['sandboxVendorAccountId'] ?? null,
-            'prod_vendor_account_id' => $dto['prodVendorAccountId'] ?? null,
-            'sandbox_webhook_url' => $dto['sandboxWebhookUrl'] ?? null,
-            'prod_webhook_url' => $dto['prodWebhookUrl'] ?? null,
-            'sandbox_default_redirect_url' => $dto['sandboxDefaultRedirectUrl'] ?? null,
-            'prod_default_redirect_url' => $dto['prodDefaultRedirectUrl'] ?? null,
+            'environment' => $environment,
+            'payment_gateway_id' => $paymentGateway->id,
+            'api_key' => $keys['apiKey'],
+            'secret_key' => $keys['secretKey'],
+            'webhook_url' => $dto['webhookUrl'] ?? null,
+            'redirect_url' => $dto['redirectUrl'] ?? null,
             'is_active' => $dto['isActive'] ?? true,
         ]);
 
-        return $tenant->load(['sandboxVendorAccount.vendor', 'prodVendorAccount.vendor']);
+        return $tenant->load(['paymentGateway']);
     }
 
     /**
@@ -100,30 +102,27 @@ class TenantService
     {
         $tenant = $this->findOrFail($id);
 
-        if (array_key_exists('sandboxVendorAccountId', $dto)) {
-            $this->validateVendorAccountIfPresent(
-                $dto['sandboxVendorAccountId'],
-                VendorEnvironment::SANDBOX,
-                $tenant->sandbox_vendor_account_id
-            );
-        }
+        $targetEnvironment = array_key_exists('environment', $dto)
+            ? Environment::from($dto['environment'])
+            : $tenant->environment;
 
-        if (array_key_exists('prodVendorAccountId', $dto)) {
-            $this->validateVendorAccountIfPresent(
-                $dto['prodVendorAccountId'],
-                VendorEnvironment::PRODUCTION,
-                $tenant->prod_vendor_account_id
-            );
+        $targetGatewayId = array_key_exists('paymentGatewayId', $dto)
+            ? $dto['paymentGatewayId']
+            : $tenant->payment_gateway_id;
+
+        $environmentChanged = $targetEnvironment !== $tenant->environment;
+        $gatewayChanged = $targetGatewayId !== $tenant->payment_gateway_id;
+
+        if ($environmentChanged || $gatewayChanged) {
+            $paymentGateway = $this->gatewayService->findGatewayOrFail($targetGatewayId);
+            $this->gatewayService->assertGatewayReadyForEnvironment($paymentGateway, $targetEnvironment);
         }
 
         $fieldMap = [
             'name' => 'name',
-            'sandboxVendorAccountId' => 'sandbox_vendor_account_id',
-            'prodVendorAccountId' => 'prod_vendor_account_id',
-            'sandboxWebhookUrl' => 'sandbox_webhook_url',
-            'prodWebhookUrl' => 'prod_webhook_url',
-            'sandboxDefaultRedirectUrl' => 'sandbox_default_redirect_url',
-            'prodDefaultRedirectUrl' => 'prod_default_redirect_url',
+            'paymentGatewayId' => 'payment_gateway_id',
+            'webhookUrl' => 'webhook_url',
+            'redirectUrl' => 'redirect_url',
         ];
 
         $updates = [];
@@ -133,11 +132,15 @@ class TenantService
             }
         }
 
+        if (array_key_exists('environment', $dto)) {
+            $updates['environment'] = $targetEnvironment;
+        }
+
         if ($updates !== []) {
             $tenant->update($updates);
         }
 
-        return $tenant->load(['sandboxVendorAccount.vendor', 'prodVendorAccount.vendor']);
+        return $tenant->refresh()->load(['paymentGateway']);
     }
 
     public function updateStatus(string $id, bool $isActive): Tenant
@@ -145,32 +148,28 @@ class TenantService
         $tenant = $this->findOrFail($id);
         $tenant->update(['is_active' => $isActive]);
 
-        return $tenant->load(['sandboxVendorAccount.vendor', 'prodVendorAccount.vendor']);
+        return $tenant->load(['paymentGateway']);
     }
 
     /**
      * @return array{id: string, appId: string, environment: string, apiKey: string, secretKey: string, rotatedAt: string}
      */
-    public function rotateKeys(string $id, string $environment): array
+    public function rotateKeys(string $id): array
     {
-        return DB::transaction(function () use ($id, $environment): array {
+        return DB::transaction(function () use ($id): array {
             $tenant = Tenant::query()->lockForUpdate()->findOrFail($id);
 
-            $vendorEnvironment = VendorEnvironment::from($environment);
-            $keys = $this->generateKeyPair($vendorEnvironment);
+            $keys = $this->generateKeyPair();
 
-            $tenant->update($vendorEnvironment === VendorEnvironment::SANDBOX ? [
-                'sandbox_api_key' => $keys['apiKey'],
-                'sandbox_secret_key' => $keys['secretKey'],
-            ] : [
-                'prod_api_key' => $keys['apiKey'],
-                'prod_secret_key' => $keys['secretKey'],
+            $tenant->update([
+                'api_key' => $keys['apiKey'],
+                'secret_key' => $keys['secretKey'],
             ]);
 
             return [
                 'id' => $tenant->id,
                 'appId' => $tenant->app_id,
-                'environment' => $environment,
+                'environment' => $tenant->environment->value,
                 'apiKey' => $keys['apiKey'],
                 'secretKey' => $keys['secretKey'],
                 'rotatedAt' => now()->toIso8601String(),
@@ -178,28 +177,14 @@ class TenantService
         });
     }
 
-    private function validateVendorAccountIfPresent(
-        ?string $vendorAccountId,
-        VendorEnvironment $environment,
-        ?string $currentVendorAccountId = null,
-    ): void {
-        if (empty($vendorAccountId) || $vendorAccountId === $currentVendorAccountId) {
-            return;
-        }
-
-        $this->vendorService->findActiveAccount($vendorAccountId, $environment);
-    }
-
     /**
      * @return array{apiKey: string, secretKey: string}
      */
-    private function generateKeyPair(VendorEnvironment $environment): array
+    private function generateKeyPair(): array
     {
-        $isSandbox = $environment === VendorEnvironment::SANDBOX;
-
         return [
-            'apiKey' => $this->generateKey($isSandbox ? 'pk_sbx_' : 'pk_live_', 32),
-            'secretKey' => $this->generateKey($isSandbox ? 'sk_sbx_' : 'sk_live_', 48),
+            'apiKey' => $this->generateKey('sig_', 32),
+            'secretKey' => $this->generateKey('sk_', 48),
         ];
     }
 
@@ -209,7 +194,7 @@ class TenantService
     }
 
     /**
-     * @return array{tenant: Tenant, environment: VendorEnvironment}
+     * @return array{tenant: Tenant, environment: Environment}
      */
     public function verifyS2SRequest(
         string $method,
@@ -218,8 +203,7 @@ class TenantService
         ?string $apiKey,
         ?string $timestamp,
         ?string $signature,
-    ): array
-    {
+    ): array {
         if (empty($apiKey) || empty($timestamp) || empty($signature)) {
             throw new BusinessException(
                 'Missing required authentication headers.',
@@ -246,15 +230,7 @@ class TenantService
             );
         }
 
-        if (str_starts_with($apiKey, 'pk_sbx_')) {
-            $environment = VendorEnvironment::SANDBOX;
-            $apiKeyColumn = 'sandbox_api_key';
-            $secretColumn = 'sandbox_secret_key';
-        } elseif (str_starts_with($apiKey, 'pk_live_')) {
-            $environment = VendorEnvironment::PRODUCTION;
-            $apiKeyColumn = 'prod_api_key';
-            $secretColumn = 'prod_secret_key';
-        } else {
+        if (!str_starts_with($apiKey, 'sig_')) {
             throw new BusinessException(
                 'Invalid tenant credentials.',
                 401,
@@ -262,7 +238,7 @@ class TenantService
             );
         }
 
-        $tenant = Tenant::query()->where($apiKeyColumn, $apiKey)->first();
+        $tenant = Tenant::query()->where('api_key', $apiKey)->first();
 
         if (!$tenant) {
             throw new BusinessException(
@@ -272,7 +248,7 @@ class TenantService
             );
         }
 
-        $secretKey = (string) $tenant->getAttribute($secretColumn);
+        $secretKey = (string) $tenant->secret_key;
         $canonicalPayload = strtoupper($method)."\n".$path."\n".$timestamp."\n".hash('sha256', $rawBody);
         $expectedSignature = hash_hmac('sha256', $canonicalPayload, $secretKey);
 
@@ -294,55 +270,25 @@ class TenantService
 
         return [
             'tenant' => $tenant,
-            'environment' => $environment,
+            'environment' => $tenant->environment,
         ];
-    }
-
-    public function resolveDefaultVendorAccount(Tenant $tenant, VendorEnvironment $environment): VendorAccount
-    {
-        $vendorAccountId = match ($environment) {
-            VendorEnvironment::SANDBOX => $tenant->sandbox_vendor_account_id,
-            VendorEnvironment::PRODUCTION => $tenant->prod_vendor_account_id,
-        };
-
-        if (!$vendorAccountId) {
-            throw new BusinessException(
-                'Tenant default vendor account is not configured for this environment.',
-                422,
-                'TENANT_VENDOR_ACCOUNT_NOT_CONFIGURED',
-            );
-        }
-
-        return $this->vendorService->findActiveAccount($vendorAccountId, $environment);
     }
 
     public function signOutboundWebhook(
         Tenant $tenant,
-        VendorEnvironment $environment,
         int $timestamp,
         string $rawJsonBody,
     ): string {
-        $secretKey = match ($environment) {
-            VendorEnvironment::SANDBOX => (string) $tenant->sandbox_secret_key,
-            VendorEnvironment::PRODUCTION => (string) $tenant->prod_secret_key,
-        };
-
-        return hash_hmac('sha256', "{$timestamp}.{$rawJsonBody}", $secretKey);
+        return hash_hmac('sha256', "{$timestamp}.{$rawJsonBody}", (string) $tenant->secret_key);
     }
 
-    public function resolveWebhookUrl(Tenant $tenant, VendorEnvironment $environment): ?string
+    public function resolveWebhookUrl(Tenant $tenant): ?string
     {
-        return match ($environment) {
-            VendorEnvironment::SANDBOX => $tenant->sandbox_webhook_url,
-            VendorEnvironment::PRODUCTION => $tenant->prod_webhook_url,
-        };
+        return $tenant->webhook_url;
     }
 
-    public function resolveDefaultRedirectUrl(Tenant $tenant, VendorEnvironment $environment): ?string
+    public function resolveRedirectUrl(Tenant $tenant): ?string
     {
-        return match ($environment) {
-            VendorEnvironment::SANDBOX => $tenant->sandbox_default_redirect_url,
-            VendorEnvironment::PRODUCTION => $tenant->prod_default_redirect_url,
-        };
+        return $tenant->redirect_url;
     }
 }

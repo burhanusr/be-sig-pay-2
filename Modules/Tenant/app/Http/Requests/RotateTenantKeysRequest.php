@@ -16,8 +16,6 @@ class RotateTenantKeysRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'environment' => ['required', 'string', 'in:sandbox,production'],
-        ];
+        return [];
     }
 }
