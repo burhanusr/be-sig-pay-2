@@ -62,4 +62,4 @@ Coding, layering, and naming standards for `be-sig-pay-2`.
 
 - All SIG Pay JSON responses go through API Resources returning `camelCase` keys, guarding relations/counts with `whenLoaded` / `whenCounted`.
 - Never expose `secretKey` or gateway credentials in `index()`/`show()` resources; return `secretKey` only in dedicated one-time create/rotate resources (`TenantCreatedResource`, `TenantKeysRotatedResource`).
-- Wrap paginated lists with `Resource::collection($paginator)->response()->getData(true)` inside `response()->success(...)`.
+- Wrap paginated lists by passing `Resource::collection($paginator)` directly into `response()->success(...)` (do **not** call `->response()->getData(true)`) so `ResponseMacroServiceProvider` preserves Laravel's flat `LengthAwarePaginator` wrapper.

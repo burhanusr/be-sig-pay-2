@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Exceptions\BusinessException;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Route;
@@ -29,6 +31,63 @@ class CoreApiBootstrapTest extends TestCase
                 'success' => true,
                 'message' => 'Done',
                 'data' => ['id' => '123'],
+            ]);
+    }
+
+    public function test_response_success_macro_preserves_flat_laravel_pagination_and_omits_missing_resource_values(): void
+    {
+        $resourceClass = new class([]) extends JsonResource
+        {
+            public function toArray(Request $request): array
+            {
+                return [
+                    'id' => $this->resource['id'],
+                    'omitted' => $this->when(false, 'should-not-appear'),
+                ];
+            }
+        };
+
+        Route::get('/api/_test/paginated', function () use ($resourceClass) {
+            $paginator = new LengthAwarePaginator(
+                [['id' => 'item-1']],
+                1,
+                15,
+                1,
+                ['path' => url('/api/_test/paginated')]
+            );
+
+            return response()->success($resourceClass::collection($paginator), 'Listed');
+        });
+
+        $response = $this->getJson('/api/_test/paginated');
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message', 'Listed')
+            ->assertJsonPath('data.current_page', 1)
+            ->assertJsonPath('data.per_page', 15)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.id', 'item-1')
+            ->assertJsonMissingPath('data.meta')
+            ->assertJsonMissingPath('data.data.0.omitted')
+            ->assertJsonStructure([
+                'success',
+                'message',
+                'data' => [
+                    'current_page',
+                    'data',
+                    'first_page_url',
+                    'from',
+                    'last_page',
+                    'last_page_url',
+                    'links',
+                    'next_page_url',
+                    'path',
+                    'per_page',
+                    'prev_page_url',
+                    'to',
+                    'total',
+                ],
             ]);
     }
 

@@ -40,7 +40,7 @@ class TenantAdminApiTest extends TestCase
     private function e2payGateway(): PaymentGateway
     {
         return PaymentGateway::query()
-            ->where('code', 'e2pay')
+            ->where('code', 'e2pay_default')
             ->firstOrFail();
     }
 
@@ -104,7 +104,7 @@ class TenantAdminApiTest extends TestCase
             ->assertJsonPath('data.isActive', true)
             ->assertJsonPath('data.paymentGatewayId', $e2pay->id)
             ->assertJsonPath('data.paymentGateway.id', $e2pay->id)
-            ->assertJsonPath('data.paymentGateway.code', 'e2pay')
+            ->assertJsonPath('data.paymentGateway.code', 'e2pay_default')
             ->assertJsonPath('data.webhookUrl', 'https://sandbox.sigconnect.id/webhooks')
             ->assertJsonPath('data.redirectUrl', 'https://sandbox.sigconnect.id/return');
 

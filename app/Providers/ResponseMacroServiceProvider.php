@@ -91,7 +91,7 @@ function resolveResponseData(mixed $data): mixed
             $items = $data->collection
                 ->map(function ($item) use ($request) {
                     if ($item instanceof JsonResource) {
-                        return $item->toArray($request);
+                        return $item->resolve($request);
                     }
                     if ($item instanceof Arrayable) {
                         return $item->toArray();
@@ -114,7 +114,7 @@ function resolveResponseData(mixed $data): mixed
         return $data->collection
             ->map(function ($item) use ($request) {
                 if ($item instanceof JsonResource) {
-                    return $item->toArray($request);
+                    return $item->resolve($request);
                 }
                 if ($item instanceof Arrayable) {
                     return $item->toArray();
@@ -130,7 +130,7 @@ function resolveResponseData(mixed $data): mixed
     }
 
     if ($data instanceof JsonResource) {
-        return $data->toArray(request());
+        return $data->resolve(request());
     }
 
     return $data;

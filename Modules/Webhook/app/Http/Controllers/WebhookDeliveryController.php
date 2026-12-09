@@ -31,7 +31,7 @@ class WebhookDeliveryController extends Controller
         $deliveries = $this->webhookDeliveryService->paginate($dto);
 
         return response()->success(
-            WebhookDeliveryResource::collection($deliveries)->response()->getData(true),
+            WebhookDeliveryResource::collection($deliveries),
             'Webhook deliveries retrieved successfully.'
         );
     }

@@ -44,9 +44,9 @@ class GatewayService
             return false;
         }
 
-        $requiredKeys = config("gateway.drivers.{$gateway->driver->value}.required_credentials", []);
+        $requiredKeys = $this->adapterFor($gateway)->requiredCredentials();
 
-        if (!is_array($requiredKeys) || $requiredKeys === []) {
+        if ($requiredKeys === []) {
             return false;
         }
 

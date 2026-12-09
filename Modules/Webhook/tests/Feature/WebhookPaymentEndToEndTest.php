@@ -33,7 +33,7 @@ class WebhookPaymentEndToEndTest extends TestCase
 
         config([
             'sigpay.frontend_checkout_url' => 'https://pay.sig.co.id/checkout',
-            'gateway.gateways.e2pay.sandbox' => [
+            'gateway.gateways.e2pay_default.sandbox' => [
                 'merchant_id' => 'SB_test_merchant',
                 'verify_key' => 'test_verify_key',
                 'secret_key' => 'test_secret_key',
@@ -46,7 +46,7 @@ class WebhookPaymentEndToEndTest extends TestCase
         $this->seed(GatewayDatabaseSeeder::class);
 
         $e2payGateway = PaymentGateway::query()
-            ->where('code', 'e2pay')
+            ->where('code', 'e2pay_default')
             ->firstOrFail();
 
         $this->tenant = Tenant::create([
@@ -162,7 +162,7 @@ class WebhookPaymentEndToEndTest extends TestCase
             .'test_secret_key'
         );
 
-        $inboundResponse = $this->post('/api/v1/gateways/e2pay/webhook', $e2payWebhook);
+        $inboundResponse = $this->post('/api/v1/gateways/e2pay_default/webhook', $e2payWebhook);
         $inboundResponse->assertOk();
         $this->assertSame('CBTOKEN:MPSTATOK', $inboundResponse->getContent());
 
@@ -180,7 +180,7 @@ class WebhookPaymentEndToEndTest extends TestCase
                 && ($request->header('X-Webhook-Event')[0] ?? null) === WebhookEvent::PAYMENT_PAID->value
                 && is_array($decoded)
                 && ($decoded['referenceId'] ?? null) === $referenceId
-                && ($decoded['gatewayCode'] ?? null) === 'e2pay'
+                && ($decoded['gatewayCode'] ?? null) === 'e2pay_default'
                 && ($decoded['channelCode'] ?? null) === 'E2PAY_BCA_VA'
                 && ($decoded['status'] ?? null) === 'PAID';
         });

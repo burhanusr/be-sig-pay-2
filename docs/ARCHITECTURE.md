@@ -217,7 +217,7 @@ sequenceDiagram
     participant Queue as Queue Worker (Webhook)
     participant App as SIG Connect (Tenant)
 
-    GW->>SIGPay: POST /api/v1/gateways/e2pay/webhook (S2S notify)
+    GW->>SIGPay: POST /api/v1/gateways/e2pay_default/webhook (S2S notify)
     SIGPay->>SIGPay: Simpan GatewayWebhook (audit log)
     SIGPay->>SIGPay: Lock PaymentAttempt & Payment (FOR UPDATE), verifikasi gateway_code + skey + amount + currency
     SIGPay->>SIGPay: Update PaymentAttempt = PAID & Payment = PAID
@@ -231,7 +231,7 @@ sequenceDiagram
         SIGPay-->>Customer: status = PAID + redirectUrl
         Customer->>App: Browser redirect ke redirectUrl?referenceId=...&externalOrderId=...&status=PAID
     else Channel Redirect / Hosted CC
-        GW->>SIGPay: Browser POST /api/v1/gateways/e2pay/redirect
+        GW->>SIGPay: Browser POST /api/v1/gateways/e2pay_default/redirect
         SIGPay->>SIGPay: Verifikasi skey + POST treq=1 ACK ke E2Pay
         alt Payment PAID / EXPIRED / CANCELLED
             SIGPay-->>Customer: HTTP 303 GET -> tenant redirectUrl?referenceId=...&externalOrderId=...&status=...

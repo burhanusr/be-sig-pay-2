@@ -36,7 +36,7 @@ class TenantController extends Controller
         $tenants = $this->tenantService->paginate($dto);
 
         return response()->success(
-            TenantResource::collection($tenants)->response()->getData(true),
+            TenantResource::collection($tenants),
             'Tenants retrieved successfully.'
         );
     }

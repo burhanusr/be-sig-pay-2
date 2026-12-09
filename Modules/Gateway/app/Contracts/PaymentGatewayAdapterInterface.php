@@ -19,6 +19,11 @@ interface PaymentGatewayAdapterInterface
 {
     public function driver(): GatewayDriver;
 
+    /**
+     * @return list<string>
+     */
+    public function requiredCredentials(): array;
+
     public function charge(
         PaymentGateway $gateway,
         PaymentChannel $channel,

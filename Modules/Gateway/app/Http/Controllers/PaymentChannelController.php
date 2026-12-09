@@ -31,7 +31,7 @@ class PaymentChannelController extends Controller
         $channels = $this->gatewayService->paginatePaymentChannels($dto);
 
         return response()->success(
-            PaymentChannelResource::collection($channels)->response()->getData(true),
+            PaymentChannelResource::collection($channels),
             'Payment channels retrieved successfully.'
         );
     }

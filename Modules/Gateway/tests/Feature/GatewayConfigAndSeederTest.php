@@ -18,9 +18,9 @@ class GatewayConfigAndSeederTest extends TestCase
     {
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
         $this->assertSame(GatewayDriver::E2PAY, $gateway->driver);
-        $this->assertSame('E2Pay', $gateway->name);
+        $this->assertSame('E2Pay Default', $gateway->name);
         $this->assertTrue($gateway->is_active);
         $this->assertSame(20, $gateway->channels()->count());
 
@@ -72,7 +72,7 @@ class GatewayConfigAndSeederTest extends TestCase
 
         $this->assertSame(2, PaymentGateway::count());
 
-        $primary = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $primary = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
         $secondary = PaymentGateway::where('code', 'e2pay_secondary')->firstOrFail();
 
         $this->assertSame(20, $primary->channels()->count());
@@ -84,12 +84,12 @@ class GatewayConfigAndSeederTest extends TestCase
 
     public function test_configured_environments_requires_all_mandatory_credentials(): void
     {
-        config()->set('gateway.gateways.e2pay.sandbox', [
+        config()->set('gateway.gateways.e2pay_default.sandbox', [
             'merchant_id' => 'SB_MERCHANT',
             'verify_key' => 'sb_verify',
             'secret_key' => 'sb_secret',
         ]);
-        config()->set('gateway.gateways.e2pay.production', [
+        config()->set('gateway.gateways.e2pay_default.production', [
             'merchant_id' => 'PROD_MERCHANT',
             'verify_key' => 'prod_verify',
             'secret_key' => '',
@@ -97,12 +97,12 @@ class GatewayConfigAndSeederTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
         $service = app(GatewayService::class);
 
         $this->assertSame(['sandbox'], $service->configuredEnvironments($gateway));
 
-        config()->set('gateway.gateways.e2pay.production.secret_key', 'prod_secret');
+        config()->set('gateway.gateways.e2pay_default.production.secret_key', 'prod_secret');
         $this->assertSame(['sandbox', 'production'], $service->configuredEnvironments($gateway));
     }
 }

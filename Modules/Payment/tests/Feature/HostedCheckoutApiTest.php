@@ -31,7 +31,7 @@ class HostedCheckoutApiTest extends TestCase
         parent::setUp();
 
         config([
-            'gateway.gateways.e2pay.sandbox' => [
+            'gateway.gateways.e2pay_default.sandbox' => [
                 'merchant_id' => 'SB_test_merchant',
                 'verify_key' => 'test_verify_key',
                 'secret_key' => 'test_secret_key',
@@ -43,7 +43,7 @@ class HostedCheckoutApiTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
 
         $this->tenant = Tenant::create([
             'name' => 'SIG Connect',
@@ -201,9 +201,9 @@ class HostedCheckoutApiTest extends TestCase
 
         Http::assertSent(function (HttpClientRequest $request): bool {
             return str_contains($request->url(), '/RMS/API/Direct/1.4.0/index.php')
-                && str_ends_with((string) $request['ReturnURL'], '/api/v1/gateways/e2pay/redirect')
-                && str_ends_with((string) $request['NotificationURL'], '/api/v1/gateways/e2pay/webhook')
-                && str_ends_with((string) $request['CallbackURL'], '/api/v1/gateways/e2pay/webhook');
+                && str_ends_with((string) $request['ReturnURL'], '/api/v1/gateways/e2pay_default/redirect')
+                && str_ends_with((string) $request['NotificationURL'], '/api/v1/gateways/e2pay_default/webhook')
+                && str_ends_with((string) $request['CallbackURL'], '/api/v1/gateways/e2pay_default/webhook');
         });
 
         // Selecting the same active channel again reuses the pending attempt without calling E2Pay again.

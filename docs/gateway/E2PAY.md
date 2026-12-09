@@ -18,15 +18,14 @@ E2Pay splits payment-flow endpoints from merchant query/void APIs onto distinct 
 | **Payment Host** | `https://pay.fiuu.com` | `https://sandbox-payment.fiuu.com` | Direct Server (`/RMS/API/Direct/1.4.0/index.php`), Hosted Pay (`/RMS/pay/{MerchantID}/`), IPN ACK (`/RMS/API/chkstat/returnipn.php`), Channel Status (`/RMS/API/chkstat/channel_status.php`) |
 | **API Host** | `https://api.fiuu.com` | `https://sandbox-api.fiuu.com` | Requery (`/RMS/q_by_tid.php`, `/RMS/query/q_by_oid.php`, `/RMS/API/gate-query/index.php`), Void (`/RMS/API/VoidPendingCash/index.php`, `/RMS/API/VoidPendingNonCash/index.php`) |
 
-Default base URLs and paths live once per environment (`sandbox` / `production`) in `Modules/Gateway/config/config.php` (optional per-gateway overrides via `E2PAY_{SANDBOX|PRODUCTION}_{PAYMENT|API}_BASE_URL`).
+Default base URLs and endpoint paths are defined as constants inside `E2PayAdapter`.
 
 ### Credentials (Server-Side `.env` → `Modules/Gateway/config/config.php`, [ADR 0001](../adr/0001-server-managed-payment-gateways.md))
 All E2Pay secrets live exclusively in server `.env` variables mapped by `PaymentGateway.code` and environment (`gateway.gateways.{code}.{sandbox|production}`) in `Modules/Gateway/config/config.php` — never stored in DB or exposed via HTTP. Each `PaymentGateway` represents one merchant account covering both environments; the runtime `Environment` comes from `Payment.environment` and is passed explicitly into adapter methods. Adding another E2Pay merchant account in `.env` + config (`driver: e2pay`) registers another `PaymentGateway`.
-- **`merchantId`** *(mandatory, `E2PAY_{SANDBOX|PRODUCTION}_MERCHANT_ID`)*: E2Pay Merchant ID (`SB_*` in sandbox). Passed as `MerchantID`, `merchant_id`, `merchantID`, or `domain` depending on endpoint.
-- **`verifyKey`** *(mandatory, `E2PAY_{SANDBOX|PRODUCTION}_VERIFY_KEY`)*: Outbound request signing key (`Signature`, `vcode`, requery `skey`, void `checksum` / `Signature`).
-- **`secretKey`** *(mandatory, `E2PAY_{SANDBOX|PRODUCTION}_SECRET_KEY`)*: Inbound verification key (webhook/redirect `skey` and requery `VrfKey`).
-- **`extendedVcode`** *(optional boolean, default `false`, `E2PAY_{SANDBOX|PRODUCTION}_EXTENDED_VCODE`)*: Appends `{currency}` to Hosted Payment Page `vcode` when *"Use extended format for Verify Payment"* is enabled in E2Pay Merchant Portal.
-- **`paymentBaseUrl` / `apiBaseUrl`** *(optional URLs, `E2PAY_{SANDBOX|PRODUCTION}_{PAYMENT|API}_BASE_URL`)*: Optional host overrides (defaulting to the Payment/API Host constants above).
+- **`merchantId`** *(mandatory, `E2PAY_DEFAULT_{SANDBOX|PRODUCTION}_MERCHANT_ID`)*: E2Pay Merchant ID (`SB_*` in sandbox). Passed as `MerchantID`, `merchant_id`, `merchantID`, or `domain` depending on endpoint.
+- **`verifyKey`** *(mandatory, `E2PAY_DEFAULT_{SANDBOX|PRODUCTION}_VERIFY_KEY`)*: Outbound request signing key (`Signature`, `vcode`, requery `skey`, void `checksum` / `Signature`).
+- **`secretKey`** *(mandatory, `E2PAY_DEFAULT_{SANDBOX|PRODUCTION}_SECRET_KEY`)*: Inbound verification key (webhook/redirect `skey` and requery `VrfKey`).
+- **`extendedVcode`** *(optional boolean in adapter config, default `false`)*: Appends `{currency}` to Hosted Payment Page `vcode` when *"Use extended format for Verify Payment"* is enabled in E2Pay Merchant Portal.
 
 ### Shared Formatting & Invariants
 - **Amount format**: Always 2 decimal places with `.` and no thousands separator (`number_format($amount, 2, '.', '')`, e.g. `"500000.00"`), even for `IDR`.

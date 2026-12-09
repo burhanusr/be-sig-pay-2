@@ -20,7 +20,7 @@ Header selalu menyertakan `X-Request-Id`.
 ```
 
 ### Paginated List Response
-Mengikuti `Resource::collection($paginator)->response()->getData(true)` di dalam `data`:
+Mengikuti format flat `LengthAwarePaginator` Laravel melalui `response()->success(SomeResource::collection($paginator), ...)` (jangan memanggil `->response()->getData(true)`):
 ```json
 {
   "success": true,

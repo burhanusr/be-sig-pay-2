@@ -42,7 +42,7 @@ class PaymentAdminApiTest extends TestCase
 
         config([
             'sigpay.frontend_checkout_url' => 'https://pay.sig.co.id/checkout',
-            'gateway.gateways.e2pay.sandbox' => [
+            'gateway.gateways.e2pay_default.sandbox' => [
                 'merchant_id' => 'SB_test_merchant',
                 'verify_key' => 'test_verify_key',
                 'secret_key' => 'test_secret_key',
@@ -50,7 +50,7 @@ class PaymentAdminApiTest extends TestCase
                 'payment_base_url' => 'https://sandbox-payment.fiuu.com',
                 'api_base_url' => 'https://sandbox-api.fiuu.com',
             ],
-            'gateway.gateways.e2pay.production' => [
+            'gateway.gateways.e2pay_default.production' => [
                 'merchant_id' => 'PROD_test_merchant',
                 'verify_key' => 'prod_verify_key',
                 'secret_key' => 'prod_secret_key',
@@ -63,7 +63,7 @@ class PaymentAdminApiTest extends TestCase
         $this->seed(AuthDatabaseSeeder::class);
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
         $this->vaChannel = PaymentChannel::query()
             ->where('payment_gateway_id', $this->gateway->id)
             ->where('code', 'E2PAY_BCA_VA')
@@ -153,7 +153,7 @@ class PaymentAdminApiTest extends TestCase
             ->assertJsonCount(1, 'data.data')
             ->assertJsonPath('data.data.0.referenceId', 'PAY-ADM-002')
             ->assertJsonPath('data.data.0.anomalyFlag', 'LATE_PAYMENT')
-            ->assertJsonPath('data.data.0.paymentGateway.code', 'e2pay');
+            ->assertJsonPath('data.data.0.paymentGateway.code', 'e2pay_default');
     }
 
     public function test_admin_payments_show_returns_detail_with_attempts_and_404_for_unknown_uuid(): void
@@ -197,7 +197,7 @@ class PaymentAdminApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.referenceId', 'PAY-SHOW-001')
             ->assertJsonPath('data.attempts.0.gatewayOrderId', 'ATT-SHOW-001')
-            ->assertJsonPath('data.attempts.0.paymentGateway.code', 'e2pay')
+            ->assertJsonPath('data.attempts.0.paymentGateway.code', 'e2pay_default')
             ->assertJsonPath('data.attempts.0.paymentChannel.code', 'E2PAY_BCA_VA');
 
         $this->getJson('/api/v1/admin/payments/00000000-0000-0000-0000-000000000000')
@@ -314,7 +314,7 @@ class PaymentAdminApiTest extends TestCase
         Sanctum::actingAs($this->createUserWithRole('viewer'));
 
         GatewayWebhook::create([
-            'gateway_code' => 'e2pay',
+            'gateway_code' => 'e2pay_default',
             'gateway_order_id' => 'ATT-WH-001',
             'signature_valid' => true,
             'headers' => ['content-type' => ['application/x-www-form-urlencoded']],
@@ -324,7 +324,7 @@ class PaymentAdminApiTest extends TestCase
         ]);
 
         GatewayWebhook::create([
-            'gateway_code' => 'e2pay',
+            'gateway_code' => 'e2pay_default',
             'gateway_order_id' => 'ATT-WH-002',
             'signature_valid' => false,
             'headers' => [],
@@ -333,7 +333,7 @@ class PaymentAdminApiTest extends TestCase
             'note' => 'Invalid webhook signature',
         ]);
 
-        $response = $this->getJson('/api/v1/admin/gateway-webhooks?gatewayCode=e2pay&processingStatus=FAILED&signatureValid=0&search=ATT-WH-002');
+        $response = $this->getJson('/api/v1/admin/gateway-webhooks?gatewayCode=e2pay_default&processingStatus=FAILED&signatureValid=0&search=ATT-WH-002');
 
         $response->assertOk()
             ->assertJsonPath('success', true)

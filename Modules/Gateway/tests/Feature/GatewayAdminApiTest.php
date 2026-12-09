@@ -18,7 +18,7 @@ class GatewayAdminApiTest extends TestCase
     {
         parent::setUp();
 
-        config()->set('gateway.gateways.e2pay.sandbox', [
+        config()->set('gateway.gateways.e2pay_default.sandbox', [
             'merchant_id' => 'SB_SECRET_MERCHANT',
             'verify_key' => 'super_secret_verify_key',
             'secret_key' => 'super_secret_key',
@@ -54,7 +54,7 @@ class GatewayAdminApiTest extends TestCase
 
     public function test_all_roles_with_gateways_view_can_list_and_show_gateways_without_leaking_secrets(): void
     {
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
 
         foreach ([UserRole::SUPER_ADMIN, UserRole::OPERATOR, UserRole::VIEWER] as $role) {
             Sanctum::actingAs($this->createUser($role));
@@ -62,7 +62,7 @@ class GatewayAdminApiTest extends TestCase
             $listResponse = $this->getJson('/api/v1/admin/gateways');
             $listResponse->assertOk()
                 ->assertJsonPath('success', true)
-                ->assertJsonPath('data.data.0.code', 'e2pay')
+                ->assertJsonPath('data.data.0.code', 'e2pay_default')
                 ->assertJsonPath('data.data.0.driver', 'e2pay')
                 ->assertJsonPath('data.data.0.channelsCount', 20)
                 ->assertJsonPath('data.data.0.configuredEnvironments', ['sandbox']);
@@ -82,7 +82,7 @@ class GatewayAdminApiTest extends TestCase
 
     public function test_only_super_admin_can_toggle_gateway_status(): void
     {
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
 
         foreach ([UserRole::OPERATOR, UserRole::VIEWER] as $role) {
             Sanctum::actingAs($this->createUser($role));

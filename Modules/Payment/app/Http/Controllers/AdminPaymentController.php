@@ -34,7 +34,7 @@ class AdminPaymentController extends Controller
         $payments = $this->adminPaymentService->paginate($dto);
 
         return response()->success(
-            AdminPaymentResource::collection($payments)->response()->getData(true),
+            AdminPaymentResource::collection($payments),
             'Payments retrieved successfully.'
         );
     }
@@ -95,7 +95,7 @@ class AdminPaymentController extends Controller
         $webhooks = $this->adminPaymentService->paginateGatewayWebhooks($dto);
 
         return response()->success(
-            GatewayWebhookResource::collection($webhooks)->response()->getData(true),
+            GatewayWebhookResource::collection($webhooks),
             'Gateway webhooks retrieved successfully.'
         );
     }

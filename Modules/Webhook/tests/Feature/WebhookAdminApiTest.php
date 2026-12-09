@@ -30,7 +30,7 @@ class WebhookAdminApiTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
     }
 
     private function createUser(UserRole $role = UserRole::SUPER_ADMIN, bool $isActive = true): User
@@ -188,7 +188,7 @@ class WebhookAdminApiTest extends TestCase
             ->assertJsonCount(2, 'data.data')
             ->assertJsonPath('data.data.0.attemptCount', 1)
             ->assertJsonPath('data.data.1.attemptCount', 2)
-            ->assertJsonPath('data.meta.total', 3);
+            ->assertJsonPath('data.total', 3);
     }
 
     public function test_manual_retry_guards_404_409_and_422(): void

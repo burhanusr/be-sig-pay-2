@@ -32,11 +32,11 @@ Replace the `Vendor` module with a streamlined `Gateway` module built around two
 
 - **Module replacement:** Create `Gateway` module (`Modules/Gateway`) and completely remove legacy `Vendor` module, `VendorAccount`, `PaymentMethod`, `VendorChannel`, and `Simulator` artifacts (per ADR 0001 and ADR 0002).
 - **Database schema:**
-  - `payment_gateways`: `id` (UUID PK), `code` (unique string, e.g. `e2pay`), `driver` (string, backed Enum `GatewayDriver`, starting with `e2pay`), `name` (string), `is_active` (boolean, indexed), timestamps.
+  - `payment_gateways`: `id` (UUID PK), `code` (unique string, e.g. `e2pay_default`), `driver` (string, backed Enum `GatewayDriver`, starting with `e2pay_default`), `name` (string), `is_active` (boolean, indexed), timestamps.
   - `payment_channels`: `id` (UUID PK), `payment_gateway_id` (UUID FK → `payment_gateways.id`, cascade on delete), `code` (string, unique per `(payment_gateway_id, code)`), `category` (string, backed Enum `PaymentChannelCategory`: `VA`, `QRIS`, `EWALLET`, `OTC`, `CARD`, `IB`, `BNPL`), `name` (string), `icon` (string, standardized slug e.g. `bca`, `qris`, `ovo`, `credit-card`), `min_amount` (bigint unsigned), `max_amount` (nullable bigint unsigned), `default_expiry_minutes` (int unsigned), `supports_cancel` (boolean), `sort_order` (int unsigned), `is_active` (boolean, indexed), timestamps.
 - **Server-side configuration & seeding:**
   - Gateway configuration defines default driver host constants and paths plus a `gateways` map keyed by `PaymentGateway.code` containing `driver`, `name`, `sandbox` credentials, and `production` credentials read exclusively from `env()` inside config.
-  - An environment is considered configured for a gateway only when every required credential for its `driver` in that environment is non-empty (for `e2pay`: `merchant_id`, `verify_key`, `secret_key`).
+  - An environment is considered configured for a gateway only when every required credential for its `driver` in that environment is non-empty (for `e2pay_default`: `merchant_id`, `verify_key`, `secret_key`).
   - Seeder is idempotent: upserts `payment_gateways` from server config and seeds default `payment_channels` per gateway driver (preserving existing `is_active` overrides on re-seed if already present, or initializing `credit` inactive by default per E2Pay protocol reference).
 - **Admin API surface (`/api/v1/admin/*`, `auth:sanctum`):**
   - `GET /api/v1/admin/gateways` (`gateways.view`) — paginated list with `isActive`, `driver`, `search`, sort allow-list; returns `configuredEnvironments` array and `channelsCount`, never env var names or secrets.

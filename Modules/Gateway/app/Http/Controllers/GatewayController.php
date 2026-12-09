@@ -30,7 +30,7 @@ class GatewayController extends Controller
         $gateways = $this->gatewayService->paginateGateways($dto);
 
         return response()->success(
-            PaymentGatewayResource::collection($gateways)->response()->getData(true),
+            PaymentGatewayResource::collection($gateways),
             'Payment gateways retrieved successfully.'
         );
     }

@@ -38,7 +38,7 @@ class GatewayWebhookApiTest extends TestCase
 
         config([
             'sigpay.frontend_checkout_url' => 'https://pay.sig.co.id/checkout',
-            'gateway.gateways.e2pay.sandbox' => [
+            'gateway.gateways.e2pay_default.sandbox' => [
                 'merchant_id' => 'SB_test_merchant',
                 'verify_key' => 'test_verify_key',
                 'secret_key' => 'test_secret_key',
@@ -50,7 +50,7 @@ class GatewayWebhookApiTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
         $this->vaChannel = PaymentChannel::query()
             ->where('payment_gateway_id', $this->gateway->id)
             ->where('code', 'E2PAY_BCA_VA')
@@ -161,7 +161,7 @@ class GatewayWebhookApiTest extends TestCase
 
         $payload = $this->buildE2PayPayload($attempt, ['nbcb' => '1']);
 
-        $response = $this->post('/api/v1/gateways/e2pay/webhook', $payload);
+        $response = $this->post('/api/v1/gateways/e2pay_default/webhook', $payload);
 
         $response->assertOk();
         $this->assertSame('CBTOKEN:MPSTATOK', $response->getContent());
@@ -197,7 +197,7 @@ class GatewayWebhookApiTest extends TestCase
         ['attempt' => $attempt] = $this->createPaymentWithAttempt();
         $payload = $this->buildE2PayPayload($attempt, ['nbcb' => '2']);
 
-        $response = $this->post('/api/v1/gateways/e2pay/webhook', $payload);
+        $response = $this->post('/api/v1/gateways/e2pay_default/webhook', $payload);
 
         $response->assertOk();
         $this->assertSame('OK', $response->getContent());
@@ -216,7 +216,7 @@ class GatewayWebhookApiTest extends TestCase
         ['payment' => $payment, 'attempt' => $attempt] = $this->createPaymentWithAttempt();
         $payload = $this->buildE2PayPayload($attempt, ['skey' => 'invalid-signature']);
 
-        $response = $this->post('/api/v1/gateways/e2pay/webhook', $payload);
+        $response = $this->post('/api/v1/gateways/e2pay_default/webhook', $payload);
 
         $response->assertStatus(400);
         $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
@@ -244,10 +244,10 @@ class GatewayWebhookApiTest extends TestCase
         $crossResponse = $this->post("/api/v1/gateways/{$otherGateway->code}/webhook", $this->buildE2PayPayload($attempt));
         $crossResponse->assertStatus(400);
 
-        $amountResponse = $this->post('/api/v1/gateways/e2pay/webhook', $this->buildE2PayPayload($attempt, ['amount' => '200000.00']));
+        $amountResponse = $this->post('/api/v1/gateways/e2pay_default/webhook', $this->buildE2PayPayload($attempt, ['amount' => '200000.00']));
         $amountResponse->assertStatus(400);
 
-        $currencyResponse = $this->post('/api/v1/gateways/e2pay/webhook', $this->buildE2PayPayload($attempt, ['currency' => 'USD']));
+        $currencyResponse = $this->post('/api/v1/gateways/e2pay_default/webhook', $this->buildE2PayPayload($attempt, ['currency' => 'USD']));
         $currencyResponse->assertStatus(400);
 
         $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
@@ -262,8 +262,8 @@ class GatewayWebhookApiTest extends TestCase
         ['payment' => $payment, 'attempt' => $attempt] = $this->createPaymentWithAttempt();
         $payload = $this->buildE2PayPayload($attempt);
 
-        $this->post('/api/v1/gateways/e2pay/webhook', $payload)->assertOk();
-        $this->post('/api/v1/gateways/e2pay/webhook', $payload)->assertOk();
+        $this->post('/api/v1/gateways/e2pay_default/webhook', $payload)->assertOk();
+        $this->post('/api/v1/gateways/e2pay_default/webhook', $payload)->assertOk();
 
         Event::assertDispatchedTimes(PaymentStatusChanged::class, 1);
 
@@ -300,7 +300,7 @@ class GatewayWebhookApiTest extends TestCase
             'expires_at' => now()->addHour(),
         ]);
 
-        $response = $this->post('/api/v1/gateways/e2pay/webhook', $this->buildE2PayPayload($secondAttempt, ['tranID' => '900002']));
+        $response = $this->post('/api/v1/gateways/e2pay_default/webhook', $this->buildE2PayPayload($secondAttempt, ['tranID' => '900002']));
 
         $response->assertOk();
         $this->assertSame(PaymentStatus::PAID, $payment->fresh()->status);
@@ -320,7 +320,7 @@ class GatewayWebhookApiTest extends TestCase
             ['status' => PaymentAttemptStatus::EXPIRED],
         );
 
-        $response = $this->post('/api/v1/gateways/e2pay/webhook', $this->buildE2PayPayload($attempt));
+        $response = $this->post('/api/v1/gateways/e2pay_default/webhook', $this->buildE2PayPayload($attempt));
 
         $response->assertOk();
         $this->assertSame(PaymentStatus::EXPIRED, $payment->fresh()->status);
@@ -337,7 +337,7 @@ class GatewayWebhookApiTest extends TestCase
         ['payment' => $payment, 'attempt' => $attempt] = $this->createPaymentWithAttempt();
         $payload = $this->buildE2PayPayload($attempt, ['status' => '11', 'error_code' => '99']);
 
-        $response = $this->post('/api/v1/gateways/e2pay/webhook', $payload);
+        $response = $this->post('/api/v1/gateways/e2pay_default/webhook', $payload);
 
         $response->assertOk();
         $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
@@ -355,7 +355,7 @@ class GatewayWebhookApiTest extends TestCase
         ['payment' => $payment, 'attempt' => $attempt] = $this->createPaymentWithAttempt();
         $payload = $this->buildE2PayPayload($attempt, ['nbcb' => '']);
 
-        $response = $this->post('/api/v1/gateways/e2pay/redirect', $payload);
+        $response = $this->post('/api/v1/gateways/e2pay_default/redirect', $payload);
 
         $response->assertStatus(303);
         $location = $response->headers->get('Location');
@@ -378,7 +378,7 @@ class GatewayWebhookApiTest extends TestCase
         ['payment' => $payment, 'attempt' => $attempt] = $this->createPaymentWithAttempt();
         $payload = $this->buildE2PayPayload($attempt, ['status' => '11', 'error_code' => '36', 'nbcb' => '']);
 
-        $response = $this->get('/api/v1/gateways/e2pay/redirect?'.http_build_query($payload));
+        $response = $this->get('/api/v1/gateways/e2pay_default/redirect?'.http_build_query($payload));
 
         $response->assertStatus(303);
         $response->assertRedirect("https://pay.sig.co.id/checkout/{$payment->checkout_token}");

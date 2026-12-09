@@ -36,7 +36,7 @@ class PaymentS2SApiTest extends TestCase
         parent::setUp();
 
         config([
-            'gateway.gateways.e2pay.sandbox' => [
+            'gateway.gateways.e2pay_default.sandbox' => [
                 'merchant_id' => 'SB_test_merchant',
                 'verify_key' => 'test_verify_key',
                 'secret_key' => 'test_secret_key',
@@ -44,7 +44,7 @@ class PaymentS2SApiTest extends TestCase
                 'payment_base_url' => 'https://sandbox-payment.fiuu.com',
                 'api_base_url' => 'https://sandbox-api.fiuu.com',
             ],
-            'gateway.gateways.e2pay.production' => [
+            'gateway.gateways.e2pay_default.production' => [
                 'merchant_id' => 'PROD_test_merchant',
                 'verify_key' => 'prod_verify_key',
                 'secret_key' => 'prod_secret_key',
@@ -56,7 +56,7 @@ class PaymentS2SApiTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
 
         $this->tenant = Tenant::create([
             'name' => 'SIG Connect',
@@ -247,7 +247,7 @@ class PaymentS2SApiTest extends TestCase
 
     public function test_create_payment_rejects_unconfigured_gateway_environment_with_422(): void
     {
-        config(['gateway.gateways.e2pay.sandbox.merchant_id' => '']);
+        config(['gateway.gateways.e2pay_default.sandbox.merchant_id' => '']);
 
         $this->signedPost('/api/v1/payments', $this->validPayload(), [
             'X-Idempotency-Key' => 'idem-unconfigured-env',

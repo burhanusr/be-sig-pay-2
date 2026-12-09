@@ -37,9 +37,50 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
         'E2PAY_INDOMARET',
     ];
 
+    /**
+     * @var list<string>
+     */
+    private const REQUIRED_CREDENTIALS = [
+        'merchant_id',
+        'verify_key',
+        'secret_key',
+    ];
+
+    /**
+     * @var array<string, array{payment_base_url: string, api_base_url: string}>
+     */
+    private const HOSTS = [
+        'sandbox' => [
+            'payment_base_url' => 'https://sandbox-payment.fiuu.com',
+            'api_base_url' => 'https://sandbox-api.fiuu.com',
+        ],
+        'production' => [
+            'payment_base_url' => 'https://pay.fiuu.com',
+            'api_base_url' => 'https://api.fiuu.com',
+        ],
+    ];
+
+    /**
+     * @var array<string, string>
+     */
+    private const PATHS = [
+        'direct_server' => '/RMS/API/Direct/1.4.0/index.php',
+        'hosted_pay' => '/RMS/pay',
+        'ipn_ack' => '/RMS/API/chkstat/returnipn.php',
+        'requery_tid' => '/RMS/q_by_tid.php',
+        'requery_oid' => '/RMS/query/q_by_oid.php',
+        'void_pending_cash' => '/RMS/API/VoidPendingCash/index.php',
+        'void_pending_non_cash' => '/RMS/API/VoidPendingNonCash/index.php',
+    ];
+
     public function driver(): GatewayDriver
     {
         return GatewayDriver::E2PAY;
+    }
+
+    public function requiredCredentials(): array
+    {
+        return self::REQUIRED_CREDENTIALS;
     }
 
     public function charge(
@@ -811,83 +852,17 @@ class E2PayAdapter implements PaymentGatewayAdapterInterface
 
     private function resolvePaymentBaseUrl(PaymentGateway $gateway, Environment $environment): string
     {
-        $envConfig = $this->resolveEnvironmentConfig($gateway, $environment);
-        $overrideBaseUrl = $envConfig['payment_base_url'] ?? null;
-
-        if (is_string($overrideBaseUrl) && trim($overrideBaseUrl) !== '') {
-            return rtrim(trim($overrideBaseUrl), '/');
-        }
-
-        $defaultBaseUrl = config("gateway.drivers.e2pay.hosts.{$environment->value}.payment_base_url");
-
-        if (!is_string($defaultBaseUrl) || trim($defaultBaseUrl) === '') {
-            throw new BusinessException(
-                'Payment gateway credentials are not configured.',
-                503,
-                'GATEWAY_CREDENTIALS_NOT_CONFIGURED',
-                context: [
-                    'driver' => $this->driver()->value,
-                    'gatewayCode' => $gateway->code,
-                    'environment' => $environment->value,
-                ],
-            );
-        }
-
-        return rtrim(trim($defaultBaseUrl), '/');
+        return self::HOSTS[$environment->value]['payment_base_url'];
     }
 
     private function resolveApiBaseUrl(PaymentGateway $gateway, Environment $environment): string
     {
-        $envConfig = $this->resolveEnvironmentConfig($gateway, $environment);
-        $overrideBaseUrl = $envConfig['api_base_url'] ?? null;
-
-        if (is_string($overrideBaseUrl) && trim($overrideBaseUrl) !== '') {
-            return rtrim(trim($overrideBaseUrl), '/');
-        }
-
-        $defaultBaseUrl = config("gateway.drivers.e2pay.hosts.{$environment->value}.api_base_url");
-
-        if (!is_string($defaultBaseUrl) || trim($defaultBaseUrl) === '') {
-            throw new BusinessException(
-                'Payment gateway credentials are not configured.',
-                503,
-                'GATEWAY_CREDENTIALS_NOT_CONFIGURED',
-                context: [
-                    'driver' => $this->driver()->value,
-                    'gatewayCode' => $gateway->code,
-                    'environment' => $environment->value,
-                ],
-            );
-        }
-
-        return rtrim(trim($defaultBaseUrl), '/');
+        return self::HOSTS[$environment->value]['api_base_url'];
     }
 
     private function resolvePath(PaymentGateway $gateway, Environment $environment, string $key): string
     {
-        $envConfig = $this->resolveEnvironmentConfig($gateway, $environment);
-        $paths = $envConfig['paths'] ?? null;
-
-        if (is_array($paths) && is_string($paths[$key] ?? null) && trim($paths[$key]) !== '') {
-            return trim($paths[$key]);
-        }
-
-        $defaultPath = config("gateway.drivers.e2pay.paths.{$key}");
-
-        if (!is_string($defaultPath) || trim($defaultPath) === '') {
-            throw new BusinessException(
-                'Payment gateway credentials are not configured.',
-                503,
-                'GATEWAY_CREDENTIALS_NOT_CONFIGURED',
-                context: [
-                    'driver' => $this->driver()->value,
-                    'gatewayCode' => $gateway->code,
-                    'environment' => $environment->value,
-                ],
-            );
-        }
-
-        return trim($defaultPath);
+        return self::PATHS[$key];
     }
 
     private function resolveReturnUrl(PaymentGateway $gateway, ?string $returnUrl): string

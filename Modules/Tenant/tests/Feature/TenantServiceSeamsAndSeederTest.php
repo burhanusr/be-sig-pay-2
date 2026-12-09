@@ -34,7 +34,7 @@ class TenantServiceSeamsAndSeederTest extends TestCase
     private function createTenant(array $overrides = []): Tenant
     {
         $e2pay = PaymentGateway::query()
-            ->where('code', 'e2pay')
+            ->where('code', 'e2pay_default')
             ->firstOrFail();
 
         return Tenant::create(array_merge([
@@ -173,7 +173,7 @@ class TenantServiceSeamsAndSeederTest extends TestCase
         $this->assertSame(Environment::SANDBOX, $sigConnect->environment);
 
         $e2payGateway = PaymentGateway::query()
-            ->where('code', 'e2pay')
+            ->where('code', 'e2pay_default')
             ->first();
 
         $this->assertNotNull($e2payGateway);

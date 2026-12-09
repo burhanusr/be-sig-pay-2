@@ -34,24 +34,20 @@ class E2PayAdapterTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
         $this->gatewayService = app(GatewayService::class);
-        $this->gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
 
         config()->set('app.url', 'https://sigpay.example.com');
-        config()->set('gateway.gateways.e2pay.sandbox', [
+        config()->set('gateway.gateways.e2pay_default.sandbox', [
             'merchant_id' => 'SB_SIGPAY',
             'verify_key' => 'sb_verify_key',
             'secret_key' => 'sb_secret_key',
             'extended_vcode' => false,
-            'payment_base_url' => null,
-            'api_base_url' => null,
         ]);
-        config()->set('gateway.gateways.e2pay.production', [
+        config()->set('gateway.gateways.e2pay_default.production', [
             'merchant_id' => 'PROD_SIGPAY',
             'verify_key' => 'prod_verify_key',
             'secret_key' => 'prod_secret_key',
             'extended_vcode' => true,
-            'payment_base_url' => null,
-            'api_base_url' => null,
         ]);
     }
 
@@ -64,7 +60,7 @@ class E2PayAdapterTest extends TestCase
 
     public function test_missing_credentials_fail_closed_with_503(): void
     {
-        config()->set('gateway.gateways.e2pay.sandbox.verify_key', null);
+        config()->set('gateway.gateways.e2pay_default.sandbox.verify_key', null);
 
         $adapter = $this->gatewayService->adapterFor($this->gateway);
         $channel = PaymentChannel::where('payment_gateway_id', $this->gateway->id)
@@ -181,9 +177,9 @@ class E2PayAdapterTest extends TestCase
                 && $request['TxnChannel'] === 'E2PAY_BCA_VA'
                 && $request['TxnAmount'] === '150000.00'
                 && $request['Signature'] === $expectedSig
-                && $request['ReturnURL'] === 'https://sigpay.example.com/api/v1/gateways/e2pay/redirect'
-                && $request['NotificationURL'] === 'https://sigpay.example.com/api/v1/gateways/e2pay/webhook'
-                && $request['CallbackURL'] === 'https://sigpay.example.com/api/v1/gateways/e2pay/webhook'
+                && $request['ReturnURL'] === 'https://sigpay.example.com/api/v1/gateways/e2pay_default/redirect'
+                && $request['NotificationURL'] === 'https://sigpay.example.com/api/v1/gateways/e2pay_default/webhook'
+                && $request['CallbackURL'] === 'https://sigpay.example.com/api/v1/gateways/e2pay_default/webhook'
                 && $request->header('User-Agent') === ['curl'];
         });
     }
@@ -288,10 +284,10 @@ class E2PayAdapterTest extends TestCase
             md5('250000.00SB_SIGPAYATT-01J00000000000000000000009sb_verify_key'),
             $sandboxRes->instructionPayload['fields']['vcode'],
         );
-        $this->assertSame('https://sigpay.example.com/api/v1/gateways/e2pay/redirect', $sandboxRes->instructionPayload['fields']['returnurl']);
-        $this->assertSame('https://sigpay.example.com/api/v1/gateways/e2pay/webhook', $sandboxRes->instructionPayload['fields']['callbackurl']);
+        $this->assertSame('https://sigpay.example.com/api/v1/gateways/e2pay_default/redirect', $sandboxRes->instructionPayload['fields']['returnurl']);
+        $this->assertSame('https://sigpay.example.com/api/v1/gateways/e2pay_default/webhook', $sandboxRes->instructionPayload['fields']['callbackurl']);
         $this->assertSame(
-            'https://sigpay.example.com/api/v1/gateways/e2pay/redirect?cancelled=1&orderid=ATT-01J00000000000000000000009',
+            'https://sigpay.example.com/api/v1/gateways/e2pay_default/redirect?cancelled=1&orderid=ATT-01J00000000000000000000009',
             $sandboxRes->instructionPayload['fields']['cancelurl'],
         );
         $this->assertSame('2026-12-10T10:00:00Z', $sandboxRes->instructionPayload['fields']['PaymentExpirationTime']);

@@ -32,7 +32,7 @@ class PaymentSchedulerCommandsTest extends TestCase
         parent::setUp();
 
         config([
-            'gateway.gateways.e2pay.sandbox' => [
+            'gateway.gateways.e2pay_default.sandbox' => [
                 'merchant_id' => 'SB_test_merchant',
                 'verify_key' => 'test_verify_key',
                 'secret_key' => 'test_secret_key',
@@ -44,7 +44,7 @@ class PaymentSchedulerCommandsTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
         $this->vaChannel = PaymentChannel::query()
             ->where('payment_gateway_id', $this->gateway->id)
             ->where('code', 'E2PAY_BCA_VA')

@@ -39,7 +39,7 @@ Align the `Webhook` module with the redesigned `Gateway`, `Tenant`, and `Payment
 - **Testing seams:**
   - Event-to-HTTP delivery seam: Feature tests dispatching `PaymentStatusChanged` with `Http::fake()` verifying HMAC signature accuracy, updated `gatewayCode`/`channelCode` payload fields, `2xx` → `SUCCESS`, non-2xx/timeout retry scheduling up to 5 attempts → `FAILED`, and clean skip when `tenant.webhook_url` is null.
   - Admin HTTP seam: Feature tests for `/api/v1/admin/webhook-deliveries` filtering, manual retry state transition (`FAILED` → `PENDING` → `SUCCESS`), `409` rejection on non-retryable statuses, and RBAC enforcement.
-  - End-to-end integration seam: Feature test covering E2Pay inbound `/api/v1/gateways/e2pay/webhook` → `Payment` marked `PAID` → signed outbound **WebhookDelivery** sent to SIG Connect's `webhook_url`.
+  - End-to-end integration seam: Feature test covering E2Pay inbound `/api/v1/gateways/e2pay_default/webhook` → `Payment` marked `PAID` → signed outbound **WebhookDelivery** sent to SIG Connect's `webhook_url`.
 - **Modules tested:** `Webhook` (and integration seam with `Payment` and `Tenant`).
 - **Prior art:** Existing `Webhook` engine, admin API, and end-to-end feature tests.
 

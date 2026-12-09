@@ -27,14 +27,14 @@ class GatewayServiceTest extends TestCase
 
     public function test_assert_gateway_ready_for_environment_validates_active_and_credentials(): void
     {
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
 
-        config()->set('gateway.gateways.e2pay.sandbox', [
+        config()->set('gateway.gateways.e2pay_default.sandbox', [
             'merchant_id' => 'SB_MERCHANT',
             'verify_key' => 'sb_verify',
             'secret_key' => 'sb_secret',
         ]);
-        config()->set('gateway.gateways.e2pay.production', [
+        config()->set('gateway.gateways.e2pay_default.production', [
             'merchant_id' => null,
             'verify_key' => null,
             'secret_key' => null,
@@ -67,7 +67,7 @@ class GatewayServiceTest extends TestCase
 
     public function test_get_available_channels_filters_by_active_and_amount_bounds(): void
     {
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
 
         // At amount 5000, only channels with min_amount <= 5000 (OVO, DANA, ShopeePay, LinkAja = 4) are eligible.
         $lowAmountChannels = $this->gatewayService->getAvailableChannels($gateway, 5000);
@@ -86,7 +86,7 @@ class GatewayServiceTest extends TestCase
 
     public function test_resolve_active_channel_enforces_existence_active_and_amount_range(): void
     {
-        $gateway = PaymentGateway::where('code', 'e2pay')->firstOrFail();
+        $gateway = PaymentGateway::where('code', 'e2pay_default')->firstOrFail();
 
         $channel = $this->gatewayService->resolveActiveChannel($gateway, 'E2PAY_BCA_VA', 50000);
         $this->assertSame('E2PAY_BCA_VA', $channel->code);

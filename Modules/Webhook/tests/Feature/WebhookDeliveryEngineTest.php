@@ -38,7 +38,7 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $this->seed(GatewayDatabaseSeeder::class);
 
-        $this->gateway = PaymentGateway::query()->where('code', 'e2pay')->firstOrFail();
+        $this->gateway = PaymentGateway::query()->where('code', 'e2pay_default')->firstOrFail();
         $this->vaChannel = PaymentChannel::query()
             ->where('payment_gateway_id', $this->gateway->id)
             ->where('code', 'E2PAY_BCA_VA')
@@ -131,7 +131,7 @@ class WebhookDeliveryEngineTest extends TestCase
             'referenceId' => 'PAY-20261208-0001',
             'externalOrderId' => 'ORD-1001',
             'environment' => 'sandbox',
-            'gatewayCode' => 'e2pay',
+            'gatewayCode' => 'e2pay_default',
             'amount' => 150000,
             'currency' => 'IDR',
             'status' => 'PAID',
@@ -198,7 +198,7 @@ class WebhookDeliveryEngineTest extends TestCase
 
         $this->assertNotNull($delivery);
         $this->assertSame(WebhookEvent::PAYMENT_EXPIRED, $delivery->event);
-        $this->assertSame('e2pay', $delivery->payload['gatewayCode']);
+        $this->assertSame('e2pay_default', $delivery->payload['gatewayCode']);
         $this->assertNull($delivery->payload['channelCode']);
         $this->assertNull($delivery->payload['paidAt']);
     }

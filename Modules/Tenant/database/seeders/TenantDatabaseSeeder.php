@@ -20,7 +20,7 @@ class TenantDatabaseSeeder extends Seeder
         }
 
         $e2payGateway = PaymentGateway::query()
-            ->where('code', 'e2pay')
+            ->where('code', 'e2pay_default')
             ->first();
 
         if (!$e2payGateway) {
